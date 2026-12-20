@@ -1,0 +1,15 @@
+{
+  "name": "sarvaos-restro",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev:cloud": "npm --prefix Cloud_Server run dev",
+    "dev:frontend": "npm --prefix Cloud_Server run dev:frontend",
+    "dev:backend": "npm --prefix Cloud_Server run dev:backend",
+    "build:cloud": "npm --prefix Cloud_Server run build",
+    "test:cloud": "npm --prefix Cloud_Server run test",
+    "lint:cloud": "npm --prefix Cloud_Server run lint",
+    "postinstall": "npm --prefix Cloud_Server install && npm --prefix Cloud_Server/Backend install && npm --prefix Cloud_Server/FrontEnd install",
+    "install:cloud": "npm --prefix Cloud_Server install && npm --prefix Cloud_Server/Backend install && npm --prefix Cloud_Server/FrontEnd install"
+  }
+}

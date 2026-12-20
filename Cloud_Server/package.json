@@ -1,0 +1,16 @@
+{
+  "name": "@sarvaos/cloud",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently -k -n API,WEB -c green,cyan \"npm:dev:backend\" \"npm:dev:frontend\"",
+    "dev:backend": "npm --prefix Backend run dev",
+    "dev:frontend": "npm --prefix FrontEnd run dev",
+    "build": "npm --prefix Backend run build && npm --prefix FrontEnd run build",
+    "test": "npm --prefix Backend run test",
+    "lint": "npm --prefix Backend run lint && npm --prefix FrontEnd run lint"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

@@ -1,0 +1,9 @@
+"use client";
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { api } from "@/lib/api";
+export default function ChangePassword(){
+ const [currentPassword,setCurrent]=useState("");const [newPassword,setNew]=useState("");const [error,setError]=useState("");const [busy,setBusy]=useState(false);const router=useRouter();
+ async function submit(e:React.FormEvent){e.preventDefault();setBusy(true);setError("");try{const token=sessionStorage.getItem("sarva_admin_access")||"";await api("/auth/admin/change-password",{method:"POST",body:JSON.stringify({currentPassword,newPassword})},token);sessionStorage.removeItem("sarva_admin_access");sessionStorage.removeItem("sarva_admin_refresh");router.push("/admin/login");}catch(err){setError(err instanceof Error?err.message:"Password update failed");}finally{setBusy(false)}}
+ return <div style={{minHeight:"100vh",display:"grid",placeItems:"center",padding:20}}><form className="panel" onSubmit={submit} style={{maxWidth:440,width:"100%",padding:30}}><div className="eyebrow">SECURITY REQUIRED</div><h1 style={{fontSize:25}}>Update your password</h1><p className="muted" style={{fontSize:13,lineHeight:1.6}}>Your initial administrator password is temporary. Set a new password before accessing the admin workspace.</p><div className="field"><label>Current password</label><input className="input" type="password" value={currentPassword} onChange={e=>setCurrent(e.target.value)} required/></div><div className="field"><label>New password</label><input className="input" type="password" value={newPassword} onChange={e=>setNew(e.target.value)} minLength={12} required/></div><p className="muted" style={{fontSize:11}}>At least 12 characters, uppercase, lowercase, number and symbol.</p>{error&&<p style={{color:"#b54e4e",fontSize:12}}>{error}</p>}<button className="btn" disabled={busy}>{busy?"Updating...":"Update password"}</button></form></div>;
+}

@@ -1,0 +1,12 @@
+import { Router } from "express";
+import { adminLogin, ownerExchange, refresh, logout, changeAdminPassword, me } from "../controllers/auth.controller";
+import { requireAppAccess, requireClerkIdentity } from "../middleware/auth.middleware";
+import { asyncHandler } from "../utils/asyncHandler";
+const router = Router();
+router.post("/admin/login", asyncHandler(adminLogin));
+router.post("/owner/exchange", requireClerkIdentity, asyncHandler(ownerExchange));
+router.post("/refresh", asyncHandler(refresh));
+router.post("/logout", asyncHandler(logout));
+router.post("/admin/change-password", requireAppAccess, asyncHandler(changeAdminPassword));
+router.get("/me", requireAppAccess, asyncHandler(me));
+export default router;

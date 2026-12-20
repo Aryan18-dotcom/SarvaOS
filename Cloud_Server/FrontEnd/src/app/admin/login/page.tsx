@@ -1,0 +1,9 @@
+"use client";
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { api } from "@/lib/api";
+export default function AdminLogin() {
+ const [loginId,setLoginId]=useState(""); const [password,setPassword]=useState(""); const [error,setError]=useState(""); const [busy,setBusy]=useState(false); const router=useRouter();
+ async function submit(e:React.FormEvent){e.preventDefault();setBusy(true);setError("");try{const result:any=await api("/auth/admin/login",{method:"POST",body:JSON.stringify({loginId,password})});sessionStorage.setItem("sarva_admin_access",result.accessToken);sessionStorage.setItem("sarva_admin_refresh",result.refreshToken);if(result.subject.mustChangePassword)router.push("/admin/change-password");else router.push("/admin");}catch(err){setError(err instanceof Error?err.message:"Unable to sign in");}finally{setBusy(false)}}
+ return <div style={{minHeight:"100vh",display:"grid",placeItems:"center",padding:20}}><form className="panel" onSubmit={submit} style={{width:"100%",maxWidth:390,padding:30}}><div className="brand" style={{padding:0}}>sarva<span>OS</span></div><div className="eyebrow" style={{marginTop:34}}>INTERNAL ACCESS</div><h1 style={{fontSize:25,margin:"8px 0 22px"}}>Administrator sign in</h1><div className="field"><label>Administrator ID</label><input className="input" value={loginId} onChange={e=>setLoginId(e.target.value)} autoComplete="username" required/></div><div className="field"><label>Password</label><input className="input" type="password" value={password} onChange={e=>setPassword(e.target.value)} autoComplete="current-password" required/></div>{error&&<p style={{color:"#b54e4e",fontSize:12}}>{error}</p>}<button className="btn" disabled={busy} style={{width:"100%",marginTop:8}}>{busy?"Signing in...":"Sign in securely"}</button></form></div>;
+}
