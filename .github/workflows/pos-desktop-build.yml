@@ -1,0 +1,63 @@
+name: POS Desktop Builds
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "POS_Edge/**"
+      - ".github/workflows/pos-desktop-build.yml"
+  pull_request:
+    paths:
+      - "POS_Edge/**"
+      - ".github/workflows/pos-desktop-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            runner: windows-latest
+            script: electron:build:win
+          - platform: linux
+            runner: ubuntu-latest
+            script: electron:build:linux
+          - platform: macos
+            runner: macos-latest
+            script: electron:build:mac
+
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: POS_Edge/package-lock.json
+
+      - name: Install POS dependencies
+        working-directory: POS_Edge
+        run: npm ci
+
+      - name: Build installer
+        working-directory: POS_Edge
+        run: npm run ${{ matrix.script }}
+
+      - name: Upload ${{ matrix.platform }} installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: sarvaos-pos-${{ matrix.platform }}
+          path: POS_Edge/release/*
+          if-no-files-found: error
+          retention-days: 14

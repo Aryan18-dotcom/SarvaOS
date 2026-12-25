@@ -9,6 +9,9 @@
     "start": "next start -p 3001",
     "electron:dev": "wait-on http://localhost:3001 && electron .",
     "electron:build": "npm run build && electron-builder",
+    "electron:build:win": "npm run build && electron-builder --win nsis",
+    "electron:build:linux": "npm run build && electron-builder --linux AppImage",
+    "electron:build:mac": "npm run build && electron-builder --mac dmg zip",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -46,6 +49,19 @@
     "win": {
       "target": [
         "nsis"
+      ]
+    },
+    "mac": {
+      "category": "public.app-category.business",
+      "target": [
+        "dmg",
+        "zip"
+      ]
+    },
+    "linux": {
+      "category": "Utility",
+      "target": [
+        "AppImage"
       ]
     }
   }
