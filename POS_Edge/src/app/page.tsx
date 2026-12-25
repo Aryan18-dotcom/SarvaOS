@@ -37,6 +37,53 @@ export default function Home() {
     typeof navigator !== "undefined" ? navigator.onLine : true
   );
   const [expiryBanner, setExpiryBanner] = useState<string | null>(null);
+  const [sessionExpiredWarning, setSessionExpiredWarning] = useState<{
+    reason: string;
+    seconds: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!sessionExpiredWarning) return;
+    if (sessionExpiredWarning.seconds <= 0) {
+      window.location.reload();
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      setSessionExpiredWarning((current) =>
+        current ? { ...current, seconds: current.seconds - 1 } : null
+      );
+    }, 1000);
+
+    return () => window.clearTimeout(timer);
+  }, [sessionExpiredWarning]);
+
+  async function expireSession(reason: string) {
+    if (window.sarvaDesktop) {
+      await window.sarvaDesktop.clearRefreshToken().catch(() => {});
+    }
+    localStorage.removeItem("sarvaos.offline-session.v1");
+    setExpiryBanner(null);
+    setSessionExpiredWarning((current) =>
+      current ?? { reason, seconds: 5 }
+    );
+  }
+
+  const sessionExpiredOverlay = sessionExpiredWarning ? (
+    <div className="session-expired-backdrop" role="alertdialog" aria-modal="true">
+      <div className="session-expired-card">
+        <div className="session-expired-icon">!</div>
+        <div>
+          <div className="session-expired-eyebrow">SESSION EXPIRED</div>
+          <h2>Your POS session has ended</h2>
+        </div>
+        <p>{sessionExpiredWarning.reason}</p>
+        <p className="session-expired-reload">
+          Redirecting to login in <strong>{sessionExpiredWarning.seconds}s</strong>
+        </p>
+      </div>
+    </div>
+  ) : null;
 
   useEffect(() => {
     let active = true;
@@ -70,11 +117,15 @@ export default function Home() {
           }
         } catch (offlineError) {
           if (active) {
-            setError(
+            const message =
               offlineError instanceof Error
                 ? offlineError.message
-                : "Offline session unavailable. Connect to the internet to sign in."
-            );
+                : "Offline session unavailable.";
+            if (/expired/i.test(message)) {
+              void expireSession(message);
+            } else {
+              setError(message);
+            }
           }
         }
       } finally {
@@ -192,9 +243,11 @@ export default function Home() {
 
     let cancelled = false;
     let timeoutId: number | null = null;
+    let hardStopTimeoutId: number | null = null;
 
     const scheduleTokenRotation = () => {
       if (timeoutId !== null) window.clearTimeout(timeoutId);
+      if (hardStopTimeoutId !== null) window.clearTimeout(hardStopTimeoutId);
 
       const claims = decodeClaims(session.offlineLease.payload);
       const now = Date.now();
@@ -229,15 +282,26 @@ export default function Home() {
 
       // Hard stop: 14-day root session expired -> force logout
       if (now >= sessionEnd) {
-        void logout();
+        void expireSession("Your login session has expired.");
         return;
       }
 
       // Hard stop while offline: 7-day lease + grace expired -> force logout
       if (!isCloudOnline && now >= graceEnd) {
-        void logout();
+        void expireSession("Your offline lease and grace period have expired.");
         return;
       }
+
+      const expirationAt = hardLimit;
+      const expirationDelay = Math.max(1, expirationAt - now);
+      hardStopTimeoutId = window.setTimeout(() => {
+        if (cancelled) return;
+        void expireSession(
+          isCloudOnline
+            ? "Your login session has expired."
+            : "Your offline lease and grace period have expired."
+        );
+      }, expirationDelay);
 
       const issuedMs = claims?.issuedAt
         ? new Date(claims.issuedAt).getTime()
@@ -260,6 +324,7 @@ export default function Home() {
     return () => {
       cancelled = true;
       if (timeoutId !== null) window.clearTimeout(timeoutId);
+      if (hardStopTimeoutId !== null) window.clearTimeout(hardStopTimeoutId);
       window.removeEventListener("online", scheduleTokenRotation);
     };
   }, [session?.branch.id, session?.offlineLease.payload, isCloudOnline]);
@@ -297,16 +362,20 @@ export default function Home() {
 
   if (booting) {
     return (
-      <main className="loading-screen">
-        <div className="brand-symbol">S</div>
-        <p>Preparing your workspace…</p>
-      </main>
+      <>
+        <main className="loading-screen">
+          <div className="brand-symbol">S</div>
+          <p>Preparing your workspace…</p>
+        </main>
+        {sessionExpiredOverlay}
+      </>
     );
   }
 
   if (session) {
     return (
       <>
+        {sessionExpiredOverlay}
         {expiryBanner && (
           <div
             style={{
@@ -333,7 +402,9 @@ export default function Home() {
   }
 
   return (
-    <main className="login-layout">
+    <>
+      {sessionExpiredOverlay}
+      <main className="login-layout">
       <section className="login-story">
         <div className="brand">
           <span className="brand-symbol">S</span>
@@ -405,6 +476,7 @@ export default function Home() {
           SARVAOS EDGE <span>PHASE 02 · DESKTOP WORKSPACE</span>
         </div>
       </section>
-    </main>
+      </main>
+    </>
   );
 }

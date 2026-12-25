@@ -2,14 +2,26 @@
   "name": "sarvaos-restro",
   "version": "1.0.0",
   "private": true,
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
   "scripts": {
     "dev:cloud": "npm --prefix Cloud_Server run dev",
     "dev:frontend": "npm --prefix Cloud_Server run dev:frontend",
     "dev:backend": "npm --prefix Cloud_Server run dev:backend",
+    "dev:pos": "concurrently -k -n POS-NEXT,POS-ELECTRON -c magenta,blue \"npm --prefix POS_Edge run dev\" \"npm --prefix POS_Edge run electron:dev\"",
+    "dev:pos:next": "npm --prefix POS_Edge run dev",
+    "dev:pos:electron": "npm --prefix POS_Edge run electron:dev",
     "build:cloud": "npm --prefix Cloud_Server run build",
+    "build:pos": "npm --prefix POS_Edge run build",
+    "build:pos:electron": "npm --prefix POS_Edge run electron:build",
+    "start:cloud": "concurrently -k -n API,WEB -c green,cyan \"npm --prefix Cloud_Server/Backend run start\" \"npm --prefix Cloud_Server/FrontEnd run start\"",
+    "start:pos": "concurrently -k -n POS-NEXT,POS-ELECTRON -c magenta,blue \"npm --prefix POS_Edge run start\" \"npm --prefix POS_Edge run electron:dev\"",
     "test:cloud": "npm --prefix Cloud_Server run test",
     "lint:cloud": "npm --prefix Cloud_Server run lint",
-    "postinstall": "npm --prefix Cloud_Server install && npm --prefix Cloud_Server/Backend install && npm --prefix Cloud_Server/FrontEnd install",
-    "install:cloud": "npm --prefix Cloud_Server install && npm --prefix Cloud_Server/Backend install && npm --prefix Cloud_Server/FrontEnd install"
+    "typecheck:pos": "npm --prefix POS_Edge run typecheck",
+    "postinstall": "npm --prefix Cloud_Server install && npm --prefix Cloud_Server/Backend install && npm --prefix Cloud_Server/FrontEnd install && npm --prefix POS_Edge install",
+    "install:cloud": "npm --prefix Cloud_Server install && npm --prefix Cloud_Server/Backend install && npm --prefix Cloud_Server/FrontEnd install",
+    "install:pos": "npm --prefix POS_Edge install"
   }
 }
