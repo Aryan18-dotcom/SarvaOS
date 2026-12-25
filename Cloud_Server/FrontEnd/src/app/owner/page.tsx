@@ -14,11 +14,23 @@ export default function OwnerDashboard() {
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState("");
 
+  // Inline single-UPI editor state
+  const [editingRestId, setEditingRestId] = useState<string | null>(null);
+  const [upiDraft, setUpiDraft] = useState("");
+  const [payerDraft, setPayerDraft] = useState("");
+  const [savingUpi, setSavingUpi] = useState(false);
+  const [upiFeedback, setUpiFeedback] = useState<{
+    restaurantId: string;
+    message: string;
+    isError?: boolean;
+  } | null>(null);
+
   const loadOverview = useCallback(async (existingToken?: string) => {
     const token =
       existingToken || sessionStorage.getItem("sarva_owner_access") || "";
     if (!token) return;
     const overview = await api("/owner/overview", {}, token);
+    console.log(overview)
     setData(overview);
   }, []);
 
@@ -65,13 +77,13 @@ export default function OwnerDashboard() {
       const detail = (e as CustomEvent).detail || {};
       const { restaurant, branch, subscription } = detail;
 
-      // Optimistically update UI right away with the SSE payload
       if (restaurant || branch || subscription) {
         setData((prev: any) => {
           if (!prev) return prev;
 
           const nextRestaurants =
-            restaurant && !prev.restaurants?.some((r: any) => r._id === restaurant._id)
+            restaurant &&
+            !prev.restaurants?.some((r: any) => r._id === restaurant._id)
               ? [restaurant, ...(prev.restaurants || [])]
               : prev.restaurants || [];
 
@@ -91,7 +103,6 @@ export default function OwnerDashboard() {
               ]
             : prev.subscriptions || [];
 
-          // Mark the matching application as APPROVED in Application activity
           const nextApplications = (prev.applications || []).map((a: any) => {
             const matchesAppId =
               restaurant?.applicationId && a._id === restaurant.applicationId;
@@ -115,7 +126,6 @@ export default function OwnerDashboard() {
         });
       }
 
-      // Sync cleanly with backend in the background
       loadOverview().catch(() => {});
     };
 
@@ -124,6 +134,81 @@ export default function OwnerDashboard() {
       window.removeEventListener("sarva:owner-data-updated", onLiveUpdate);
     };
   }, [loadOverview]);
+
+  const openUpiEditor = (restaurant: any) => {
+    setEditingRestId(restaurant._id);
+    setUpiDraft(restaurant.upiId || "");
+    setPayerDraft(restaurant.upiPayerName || restaurant.name || "");
+    setUpiFeedback(null);
+  };
+
+  const cancelUpiEditor = () => {
+    setEditingRestId(null);
+    setUpiDraft("");
+    setPayerDraft("");
+  };
+
+  const saveUpiId = async (restaurant: any) => {
+    const trimmedUpi = upiDraft.trim();
+    if (!/^[a-zA-Z0-9.\-_]{2,}@[a-zA-Z]{2,}$/.test(trimmedUpi)) {
+      setUpiFeedback({
+        restaurantId: restaurant._id,
+        message: "Enter a valid UPI ID (e.g. restaurant@okicici).",
+        isError: true,
+      });
+      return;
+    }
+
+    const token = sessionStorage.getItem("sarva_owner_access") || "";
+    if (!token) return;
+
+    setSavingUpi(true);
+    setUpiFeedback(null);
+    try {
+      await api(
+        `/owner/restaurants/${restaurant._id}/upi`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            upiId: trimmedUpi,
+            upiPayerName: payerDraft.trim() || restaurant.name,
+          }),
+        },
+        token
+      );
+
+      setData((prev: any) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          restaurants: (prev.restaurants || []).map((r: any) =>
+            r._id === restaurant._id
+              ? {
+                  ...r,
+                  upiId: trimmedUpi,
+                  upiPayerName: payerDraft.trim() || restaurant.name,
+                }
+              : r
+          ),
+        };
+      });
+
+      setEditingRestId(null);
+      setUpiFeedback({
+        restaurantId: restaurant._id,
+        message: "UPI ID saved. All branches will use this ID after sync.",
+      });
+    } catch (err) {
+      setUpiFeedback({
+        restaurantId: restaurant._id,
+        message:
+          err instanceof Error ? err.message : "Failed to save UPI ID.",
+        isError: true,
+      });
+    } finally {
+      setSavingUpi(false);
+    }
+  };
 
   if (!isLoaded || !isSignedIn) {
     return <div style={{ padding: 40 }}>Loading...</div>;
@@ -174,20 +259,149 @@ export default function OwnerDashboard() {
             </a>
           </div>
           {data?.restaurants?.length ? (
-            data.restaurants.map((r: any) => (
-              <div
-                key={r._id}
-                style={{ padding: "13px 0", borderTop: "1px solid #edf0ed" }}
-              >
-                <b>{r.name}</b>
-                <span className="pill" style={{ marginLeft: 10 }}>
-                  {r.status}
-                </span>
-                <div className="muted" style={{ fontSize: 11, marginTop: 5 }}>
-                  {r.slug}
+            data.restaurants.map((r: any) => {
+              const isEditing = editingRestId === r._id;
+              const hasUpi = Boolean(r.upiId);
+
+              return (
+                <div
+                  key={r._id}
+                  style={{ padding: "13px 0", borderTop: "1px solid #edf0ed" }}
+                >
+                  <div className="between" style={{ alignItems: "flex-start" }}>
+                    <div>
+                      <b>{r.name}</b>
+                      <span className="pill" style={{ marginLeft: 10 }}>
+                        {r.status}
+                      </span>
+                      <div
+                        className="muted"
+                        style={{ fontSize: 11, marginTop: 5 }}
+                      >
+                        {r.slug}
+                      </div>
+                    </div>
+
+                    {!isEditing && (
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ fontSize: 12, padding: "6px 12px" }}
+                        onClick={() => openUpiEditor(r)}
+                      >
+                        {hasUpi ? "Edit UPI ID" : "Add UPI ID"}
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Single Restaurant UPI ID display or inline editor */}
+                  {!isEditing ? (
+                    <div
+                      style={{
+                        marginTop: 8,
+                        fontSize: 12,
+                        color: hasUpi ? "#163029" : "#6b7280",
+                      }}
+                    >
+                      <b>UPI ID:</b>{" "}
+                      {hasUpi ? (
+                        <span>
+                          {r.upiId}
+                          {r.upiPayerName ? ` (${r.upiPayerName})` : ""}
+                        </span>
+                      ) : (
+                        <span>Not added yet</span>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      style={{
+                        marginTop: 10,
+                        padding: 12,
+                        borderRadius: 10,
+                        border: "1px solid #e5e7eb",
+                        background: "#f9fafb",
+                        display: "grid",
+                        gap: 8,
+                      }}
+                    >
+                      <label style={{ fontSize: 11, fontWeight: 700 }}>
+                        UPI ID (shared across all branches)
+                        <input
+                          value={upiDraft}
+                          onChange={(e) => setUpiDraft(e.target.value)}
+                          placeholder="e.g. restaurant@okicici"
+                          style={{
+                            width: "100%",
+                            marginTop: 4,
+                            padding: "8px 10px",
+                            borderRadius: 6,
+                            border: "1px solid #d1d5db",
+                            fontSize: 13,
+                            boxSizing: "border-box",
+                          }}
+                        />
+                      </label>
+                      <label style={{ fontSize: 11, fontWeight: 700 }}>
+                        PAYEE NAME (OPTIONAL)
+                        <input
+                          value={payerDraft}
+                          onChange={(e) => setPayerDraft(e.target.value)}
+                          placeholder={r.name}
+                          style={{
+                            width: "100%",
+                            marginTop: 4,
+                            padding: "8px 10px",
+                            borderRadius: 6,
+                            border: "1px solid #d1d5db",
+                            fontSize: 13,
+                            boxSizing: "border-box",
+                          }}
+                        />
+                      </label>
+                      <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={savingUpi}
+                          onClick={() => void saveUpiId(r)}
+                          style={{ fontSize: 12, padding: "6px 14px" }}
+                        >
+                          {savingUpi ? "Saving…" : "Save UPI ID"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingUpi}
+                          onClick={cancelUpiEditor}
+                          style={{
+                            fontSize: 12,
+                            padding: "6px 12px",
+                            borderRadius: 6,
+                            border: "1px solid #d1d5db",
+                            background: "#fff",
+                            cursor: "pointer",
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {upiFeedback && upiFeedback.restaurantId === r._id && (
+                    <div
+                      style={{
+                        marginTop: 6,
+                        fontSize: 12,
+                        color: upiFeedback.isError ? "#b91c1c" : "#15803d",
+                      }}
+                    >
+                      {upiFeedback.message}
+                    </div>
+                  )}
                 </div>
-              </div>
-            ))
+              );
+            })
           ) : (
             <p className="muted" style={{ fontSize: 13 }}>
               No approved restaurant yet. Submit your first application to get

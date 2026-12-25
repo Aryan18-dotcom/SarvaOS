@@ -1,8 +1,7 @@
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { login, logout, refresh } from "../controllers/posAuth.controller.js";
-import { bootstrap } from "../controllers/posBootstrap.controller.js";
-import { syncPull, syncPush } from "../controllers/posSync.controller.js";
+import { getSyncAppFeed, syncPull, syncPush } from "../controllers/posSync.controller.js";
 import { requirePosAuth } from "../middleware/posAuth.middleware.js";
 
 const router = Router();
@@ -16,8 +15,8 @@ const authLimiter = rateLimit({
 router.post("/auth/login", authLimiter, login);
 router.post("/auth/refresh", authLimiter, refresh);
 router.post("/auth/logout", logout);
-router.get("/bootstrap", requirePosAuth, bootstrap);
 router.post("/sync/push", requirePosAuth, syncPush);
 router.get("/sync/pull", requirePosAuth, syncPull);
+router.get("/sync-app", getSyncAppFeed);
 
 export default router;

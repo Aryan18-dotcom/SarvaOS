@@ -1,14 +1,13 @@
 import type { AppSession, SessionPayload } from "./types";
 import { getLeaseState, verifyOfflineLease } from "./lease";
 
-const CLOUD = process.env.NEXT_PUBLIC_CLOUD_API_URL ?? "http://localhost:4000/api/v1/pos";
+const CLOUD = process.env.NEXT_PUBLIC_CLOUD_API_URL ?? "http://localhost:4300/api/v1/pos";
 const PUBLIC_KEY = process.env.NEXT_PUBLIC_OFFLINE_LEASE_PUBLIC_KEY ?? "";
 const CACHE_KEY = "sarvaos.offline-session.v1";
 
 type CachedSession = Omit<SessionPayload, "accessToken" | "refreshToken" | "refreshExpiresAt">;
 
 export async function cloudLogin(loginId: string, password: string, deviceId: string): Promise<SessionPayload> {
-  console.log("CLOUD", CLOUD);
   const response = await fetch(`${CLOUD}/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

@@ -11,8 +11,14 @@ import {
   ReportsPage
 } from "./ModulePages";
 import { PosScreen } from "./PosScreen";
-import { localDb, type LocalOrder } from "../lib/localDb";
+import {
+  localDb,
+  syncBranchMenuToLocal,
+  type LocalOrder,
+  type LocalProduct,
+} from "../lib/localDb";
 import { OrdersPage } from "./OrdersPage";
+import { SyncAgent } from "./SyncAgent";
 
 type ModuleKey =
   | "dashboard"
@@ -43,8 +49,10 @@ const modules: ModuleDef[] = [
 ];
 
 const SYNC_APP_URL =
-  process.env.NEXT_PUBLIC_SYNC_APP_URL ??
-  "http://localhost:4300/api/v1/pos/sync-app";
+  `${process.env.NEXT_PUBLIC_CLOUD_API_URL ?? "http://localhost:4300/api/v1/pos"}/sync/push`;
+
+const SYNC_PULL_URL =
+  `${process.env.NEXT_PUBLIC_CLOUD_API_URL ?? "http://localhost:4300/api/v1/pos"}/sync/pull`;
 
 export default function FeatureShell({
   session,
@@ -93,12 +101,23 @@ export default function FeatureShell({
         }));
 
       const events = [...orderEvents, ...otherEvents];
+      const entitlementsVersion = String(
+        (session.subscription as any)?.entitlementsVersion ?? 0
+      );
 
+      // 1. Push local events to Cloud (with auth + scoping + version headers)
       const res = await fetch(SYNC_APP_URL, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.accessToken}`,
+          "x-entitlements-version": entitlementsVersion,
+        },
         body: JSON.stringify({
           reason: "manual_full_sync",
+          restaurantId: session.restaurant.id,
+          branchId: session.branch.id,
+          entitlementsVersion: Number(entitlementsVersion),
           syncedAt: new Date().toISOString(),
           pendingCount: events.length,
           events,
@@ -128,7 +147,31 @@ export default function FeatureShell({
         }
       });
 
-      setSyncDevMsg(`Synced ${acceptedIds.length} event(s)`);
+      // 2. Pull latest branch menu from Cloud and save into Dexie
+      let pulledMenuCount = 0;
+      const pullUrl = `${SYNC_PULL_URL}?branchId=${encodeURIComponent(session.branch.id)}`;
+      const pullRes = await fetch(pullUrl, {
+        headers: {
+          Authorization: `Bearer ${session.accessToken}`,
+          "x-entitlements-version": String(entitlementsVersion ?? 0),
+        },
+        cache: "no-store",
+      });
+      const pullBody = await pullRes.json().catch(() => ({}));
+      if (!pullRes.ok || !pullBody?.success) {
+        throw new Error(pullBody?.message || `Pull HTTP ${pullRes.status}`);
+      }
+
+      if (Array.isArray(pullBody.data?.menu)) {
+        const menuItems = pullBody.data.menu as LocalProduct[];
+        pulledMenuCount = menuItems.length;
+        await syncBranchMenuToLocal(menuItems);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("sarva:menu-synced"));
+        }
+      }
+
+      setSyncDevMsg(`Pushed ${acceptedIds.length} · Pulled ${pulledMenuCount} menu item(s)`);
     } catch (err) {
       setSyncDevMsg(err instanceof Error ? err.message : "Sync failed");
     } finally {
@@ -405,6 +448,12 @@ export default function FeatureShell({
         )}
       </section>
 
+      <SyncAgent
+        session={session}
+        onNeedsLeaseRefresh={() => {
+          void onSyncFeatures();
+        }}
+      />
       <UpdateBanner />
     </main>
   );

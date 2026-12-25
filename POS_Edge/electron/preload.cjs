@@ -15,6 +15,9 @@ contextBridge.exposeInMainWorld("sarvaDesktop", {
     return () => ipcRenderer.removeListener("updater:status", listener);
   },
   listOsPrinters: () => ipcRenderer.invoke("printer:list-os"),
+  scanWifiPrinters: (port = 9100) => ipcRenderer.invoke("printers:scan-wifi", port),
+  scanWiredPrinters: () => ipcRenderer.invoke("printers:scan-wired"),
+  scanBluetoothPrinters: () => ipcRenderer.invoke("printers:scan-bluetooth"),
   printRawWifi: (payload) => ipcRenderer.invoke("printer:print-raw-wifi", payload),
   printOsSilent: (payload) => ipcRenderer.invoke("printer:print-os-silent", payload),
 });

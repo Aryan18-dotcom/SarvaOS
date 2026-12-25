@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { UpdateStatus } from "../types/desktop";
 
 const CLOUD =
-  process.env.NEXT_PUBLIC_CLOUD_API_URL ?? "http://localhost:4000/api/v1/pos";
+  process.env.NEXT_PUBLIC_CLOUD_API_URL ?? "http://localhost:4300/api/v1/pos";
 
 export function UpdateBanner({ forceUpdate = false }: { forceUpdate?: boolean }) {
   const [state, setState] = useState<UpdateStatus>({ status: "idle" });

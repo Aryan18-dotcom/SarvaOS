@@ -1,6 +1,6 @@
 import type { AppSession } from "./types";
 
-const CLOUD = process.env.NEXT_PUBLIC_CLOUD_API_URL ?? "http://localhost:4000/api/v1/pos";
+const CLOUD = process.env.NEXT_PUBLIC_CLOUD_API_URL ?? "http://localhost:4300/api/v1/pos";
 
 export async function cloudGet(path: string, accessToken: string) {
   const response = await fetch(`${CLOUD}${path}`, {

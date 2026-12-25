@@ -17,14 +17,17 @@ export const OWNER_NAV_ITEMS: OwnerNavItem[] = [
   { href: "/owner/register", label: "Register Restaurant" },
   { href: "/owner/subscription", label: "Subscription & Add-ons" },
   { href: "/owner/branches", label: "Branches" },
+  { href: "/owner/menu", label: "Menu" },
+  { href: "/owner/create-recipe", label: "Create Recipe" },
   
   // Locked
-  { href: "/owner/pos", label: "POS", featureKey: "pos" },
-  { href: "/owner/kds", label: "KDS", featureKey: "kds" },
+  // { href: "/owner/pos", label: "POS", featureKey: "pos" },
+  // { href: "/owner/kds", label: "KDS", featureKey: "kds" },
   { href: "/owner/branches/create", label: "Create Branch", featureKey: "multiBranch" }, 
   { href: "/owner/inventory", label: "Inventory", featureKey: "inventory" },
   { href: "/owner/reports", label: "Advanced Reports", featureKey: "advancedReports" },
   { href: "/owner/purchases", label: "Purchase Management", featureKey: "purchaseManagement" },
+  
 ];
 
 export function computeEffectiveFeatures(subscriptions: any[] = []): string[] {

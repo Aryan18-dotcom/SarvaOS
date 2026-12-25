@@ -7,17 +7,51 @@ export interface LocalCategory {
   sortOrder: number;
 }
 
+export interface LocalItemVariant {
+  _id?: string;
+  name: string;
+  servingInfo?: string;
+  price: number;
+  isDefault?: boolean;
+}
+
+export interface LocalModifierOption {
+  _id?: string;
+  name: string;
+  price: number;
+  foodType?: "VEG" | "NON_VEG" | "EGG" | "VEGAN";
+  isDefault?: boolean;
+}
+
+export interface LocalModifierGroup {
+  _id?: string;
+  name: string;
+  selectionType: "SINGLE" | "MULTI";
+  required?: boolean;
+  minSelect?: number;
+  maxSelect?: number;
+  options: LocalModifierOption[];
+}
+
 export interface LocalProduct {
   id: string;
+  menuId?: string;
   name: string;
   shortCode?: string;
+  description?: string;
   keywords?: string[];
   categoryName: string;
   parentCategoryName?: string;
+  categorySortOrder?: number;
   price: number;
   costPrice?: number;
   maxDiscountPercent?: number;
   taxPercent?: number;
+  foodType?: "VEG" | "NON_VEG" | "EGG" | "VEGAN";
+  servingInfo?: string;
+  variants?: LocalItemVariant[];
+  modifierGroups?: LocalModifierGroup[];
+  imageUrl?: string;
   available: boolean;
   updatedAt: string;
 }
@@ -36,6 +70,7 @@ export interface LocalCustomer {
 export interface LocalOrderItem {
   productId: string;
   name: string;
+  variantName?: string;
   quantity: number;
   unitPrice: number;
   total: number;
@@ -58,11 +93,11 @@ export interface LocalOrder {
   paymentMode: "CASH" | "UPI" | "CARD";
   notes?: string;
   status: "SETTLED" | "CANCELLED" | "DISCARDED";
-  isHidden?: boolean;          // true when user clicks "Delete Order" (soft-delete)
+  isHidden?: boolean;
   deletedAt?: string;
   deletedReason?: string;
-  replacesOrderId?: string;    // set on the NEW order created via Edit Order
-  replacedByOrderId?: string;  // set on the OLD discarded order
+  replacesOrderId?: string;
+  replacedByOrderId?: string;
   discardedAt?: string;
   syncStatus: "PENDING" | "SYNCED";
   createdAt: string;
@@ -74,9 +109,9 @@ export interface LocalPrinter {
   name: string;
   function: "Counter" | "KOT" | "Kitchen";
   connectionType: "wired" | "wifi" | "bluetooth";
-  host?: string; // Wi-Fi/LAN IP (e.g. 192.168.1.200)
-  port?: number; // Default 9100
-  queueName?: string; // Windows OS printer name for USB/Bluetooth fallback
+  host?: string;
+  port?: number;
+  queueName?: string;
   paperWidth: 58 | 80;
   enabled: boolean;
 }
@@ -91,13 +126,13 @@ export interface LocalBranchSettings {
   upiCurrency: string;
   autoPrintBill: boolean;
   autoPrintKOT: boolean;
-  tokenDate: string; // YYYY-MM-DD
+  tokenDate: string;
   lastTokenNumber: number;
 }
 
 export interface SyncQueueEvent {
   eventId: string;
-  entity: "ORDER" | "PRODUCT" | "CUSTOMER" | "SETTINGS";
+  entity: "ORDER" | "PRODUCT" | "CUSTOMER" | "INVENTORY" | "PREP" | "SETTINGS";
   action: "UPSERT" | "DELETE";
   payload: unknown;
   status: "PENDING" | "SYNCED" | "FAILED";
@@ -108,14 +143,58 @@ export interface SyncQueueEvent {
 }
 
 export type LocalInventoryItem = {
-  id: string;
+  id: string; // localId or Mongo _id string
+  _id?: string; // Mongo _id for recipe ingredient linking
   branchId: string;
   name: string;
   quantity: number;
   unit: string;
+  unitFamily?: "WEIGHT" | "VOLUME" | "COUNT";
+  lowStockThreshold?: number;
+  costPerUnit?: number;
   updatedAt: string;
   syncStatus: "PENDING" | "SYNCED";
 };
+
+export interface LocalPrepIngredient {
+  inventoryItemId: string;
+  name: string;
+  quantity: number;
+  unit: string;
+}
+
+export interface LocalPrepItem {
+  id: string;
+  branchId: string;
+  name: string;
+  quantity?: number;
+  lowStockThreshold?: number;
+  yieldQty: number;
+  yieldUnit: string;
+  estimatedBatchCost: number;
+  ingredients: LocalPrepIngredient[];
+  updatedAt: string;
+  syncStatus?: "PENDING" | "SYNCED";
+}
+
+export interface LocalRecipePrepItem {
+  prepItemId: string;
+  name: string;
+  quantity: number;
+  unit: string;
+}
+
+export interface LocalRecipe {
+  id: string;
+  branchId: string;
+  menuItemId: string;
+  menuItemName: string;
+  variantName: string;
+  estimatedCost: number;
+  ingredients: LocalPrepIngredient[];
+  prepItems: LocalRecipePrepItem[];
+  updatedAt: string;
+}
 
 class SarvaLocalDb extends Dexie {
   products!: Table<LocalProduct, string>;
@@ -125,6 +204,8 @@ class SarvaLocalDb extends Dexie {
   settings!: Table<LocalBranchSettings, string>;
   syncQueue!: Table<SyncQueueEvent, string>;
   inventory!: Table<LocalInventoryItem, string>;
+  prepItems!: Table<LocalPrepItem, string>;
+  recipes!: Table<LocalRecipe, string>;
 
   constructor() {
     super("sarvaos_pos_edge_v3");
@@ -145,6 +226,37 @@ class SarvaLocalDb extends Dexie {
       syncQueue: "eventId, status, entity, createdAt",
       inventory: "id, branchId, name, syncStatus",
     });
+    this.version(3).stores({
+      products: "id, menuId, categoryName, shortCode, available, updatedAt",
+      customers: "phone, name, lastVisitAt",
+      orders: "id, branchId, tokenNumber, customerPhone, syncStatus, createdAt",
+      printers: "id, function, connectionType, enabled",
+      settings: "id",
+      syncQueue: "eventId, status, entity, createdAt",
+      inventory: "id, branchId, name, syncStatus",
+    });
+    this.version(4).stores({
+      products: "id, menuId, categoryName, shortCode, available, updatedAt",
+      customers: "phone, name, lastVisitAt",
+      orders: "id, branchId, tokenNumber, customerPhone, syncStatus, createdAt",
+      printers: "id, function, connectionType, enabled",
+      settings: "id",
+      syncQueue: "eventId, status, entity, createdAt",
+      inventory: "id, _id, branchId, name, unitFamily, syncStatus",
+      prepItems: "id, branchId, name, updatedAt",
+      recipes: "id, branchId, menuItemId, variantName, updatedAt",
+    });
+    this.version(5).stores({
+      products: "id, menuId, categoryName, shortCode, available, updatedAt",
+      customers: "phone, name, lastVisitAt",
+      orders: "id, branchId, tokenNumber, customerPhone, syncStatus, createdAt",
+      printers: "id, function, connectionType, enabled",
+      settings: "id",
+      syncQueue: "eventId, status, entity, createdAt",
+      inventory: "id, _id, branchId, name, unitFamily, syncStatus",
+      prepItems: "id, branchId, name, updatedAt, syncStatus",
+      recipes: "id, branchId, menuItemId, variantName, updatedAt",
+    });
   }
 }
 
@@ -152,9 +264,10 @@ export const localDb = new SarvaLocalDb();
 
 export function todayKey() {
   const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
-    now.getDate()
-  ).padStart(2, "0")}`;
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
+    2,
+    "0"
+  )}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
 export async function ensureDefaultSeed(branchName = "SarvaOS Counter") {
@@ -174,85 +287,87 @@ export async function ensureDefaultSeed(branchName = "SarvaOS Counter") {
       lastTokenNumber: 0,
     });
   }
+}
 
-  const productCount = await localDb.products.count();
-  if (productCount === 0) {
-    const now = new Date().toISOString();
-    await localDb.products.bulkPut([
-      {
-        id: "pbm-1",
-        name: "Paneer Butter Masala",
-        shortCode: "PBM",
-        keywords: ["paneer", "butter", "masala", "sabji"],
-        categoryName: "Paneer Specials",
-        parentCategoryName: "Main Course",
-        price: 260,
-        costPrice: 120,
-        maxDiscountPercent: 15,
-        available: true,
-        updatedAt: now,
-      },
-      {
-        id: "kcp-1",
-        name: "Kadhai Paneer",
-        shortCode: "KP",
-        keywords: ["kadai", "paneer", "spicy"],
-        categoryName: "Paneer Specials",
-        parentCategoryName: "Main Course",
-        price: 270,
-        costPrice: 130,
-        maxDiscountPercent: 15,
-        available: true,
-        updatedAt: now,
-      },
-      {
-        id: "bn-1",
-        name: "Butter Naan",
-        shortCode: "BN",
-        keywords: ["roti", "bread", "naan"],
-        categoryName: "Breads",
-        parentCategoryName: "Main Course",
-        price: 55,
-        costPrice: 18,
-        maxDiscountPercent: 20,
-        available: true,
-        updatedAt: now,
-      },
-      {
-        id: "jr-1",
-        name: "Jeera Rice",
-        shortCode: "JR",
-        keywords: ["rice", "jeera"],
-        categoryName: "Rice",
-        parentCategoryName: "Main Course",
-        price: 160,
-        costPrice: 60,
-        maxDiscountPercent: 20,
-        available: true,
-        updatedAt: now,
-      },
-      {
-        id: "msl-1",
-        name: "Masala Chaas",
-        shortCode: "MC",
-        keywords: ["buttermilk", "drink", "chaas"],
-        categoryName: "Beverages",
-        price: 40,
-        costPrice: 12,
-        maxDiscountPercent: 25,
-        available: true,
-        updatedAt: now,
-      },
-    ]);
-  }
+export async function syncBranchMenuToLocal(items: LocalProduct[]) {
+  await localDb.transaction("rw", localDb.products, async () => {
+    await localDb.products.clear();
+    if (items.length > 0) {
+      await localDb.products.bulkPut(items);
+    }
+  });
+}
+
+export async function syncBranchInventoryToLocal(items: LocalInventoryItem[]) {
+  await localDb.transaction("rw", localDb.inventory, async () => {
+    // Keep any local PENDING edits so cloud pulls don't overwrite unsynced stock changes
+    const pendingRows = await localDb.inventory
+      .where("syncStatus")
+      .equals("PENDING")
+      .toArray();
+    const pendingIds = new Set(pendingRows.map((p) => p.id));
+
+    const toPut = items
+      .filter((item) => !pendingIds.has(item.id))
+      .map((item) => ({ ...item, syncStatus: "SYNCED" as const }));
+
+    if (toPut.length > 0) {
+      await localDb.inventory.bulkPut(toPut);
+    }
+  });
+}
+
+export async function syncBranchRecipesToLocal(items: LocalRecipe[]) {
+  await localDb.transaction("rw", localDb.recipes, async () => {
+    await localDb.recipes.clear();
+    if (items.length > 0) {
+      await localDb.recipes.bulkPut(items);
+    }
+  });
+}
+
+export async function syncBranchPrepItemsToLocal(items: LocalPrepItem[]) {
+  await localDb.transaction("rw", localDb.prepItems, async () => {
+    // Keep any local PENDING prep stock deductions so cloud pulls don't overwrite them
+    const pendingRows = await localDb.prepItems
+      .where("syncStatus")
+      .equals("PENDING")
+      .toArray();
+    const pendingIds = new Set(pendingRows.map((p) => p.id));
+
+    const toPut = items
+      .filter((item) => !pendingIds.has(item.id))
+      .map((item) => ({
+        ...item,
+        quantity: Number(item.quantity ?? item.yieldQty ?? 0),
+        lowStockThreshold: Number(item.lowStockThreshold ?? 100),
+        syncStatus: "SYNCED" as const,
+      }));
+
+    if (toPut.length > 0) {
+      await localDb.prepItems.bulkPut(toPut);
+    }
+  });
 }
 
 export async function nextTokenNumber(): Promise<number> {
-  const today = todayKey();
-  return localDb.transaction("rw", localDb.settings, async () => {
+  return localDb.transaction("rw", localDb.settings, localDb.orders, async () => {
     const s = await localDb.settings.get("branch-default");
-    const current = s?.tokenDate === today ? s.lastTokenNumber : 0;
-    const next = current + 1;
+    const savedToken = Number(s?.lastTokenNumber) || 0;
+
+    let maxOrderToken = 0;
+    try {
+      const latest = await localDb.orders.orderBy("tokenNumber").last();
+      maxOrderToken = Number(latest?.tokenNumber) || 0;
+    } catch {
+      const allOrders = await localDb.orders.toArray();
+      for (const o of allOrders) {
+        maxOrderToken = Math.max(maxOrderToken, Number(o.tokenNumber) || 0);
+      }
+    }
+
+    const next = Math.max(savedToken, maxOrderToken) + 1;
+
     await localDb.settings.put({
       ...(s ?? {
         id: "branch-default",
@@ -261,9 +376,10 @@ export async function nextTokenNumber(): Promise<number> {
         autoPrintBill: false,
         autoPrintKOT: false,
       }),
-      tokenDate: today,
+      tokenDate: "GLOBAL",
       lastTokenNumber: next,
     });
+
     return next;
   });
 }

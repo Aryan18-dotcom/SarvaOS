@@ -8,7 +8,7 @@ import {
   type LocalOrder,
 } from "../lib/localDb";
 import { formatTokenNumber } from "../lib/escpos";
-import { scheduleBackgroundSync } from "../lib/syncEngine";
+import { scheduleBackgroundSync } from "../lib/sync";
 import type { AppSession } from "../lib/types";
 
 const money = (amount: number) =>
@@ -53,9 +53,9 @@ export function OrdersPage({ session, onEditOrder }: Props) {
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return (
-      formatTokenNumber(o.tokenNumber).includes(q) ||
+      formatTokenNumber(o.tokenNumber).toLowerCase().includes(q) ||
       (o.customerName || "").toLowerCase().includes(q) ||
-      (o.customerPhone || "").includes(q) ||
+      (o.customerPhone || "").toLowerCase().includes(q) ||
       o.paymentMode.toLowerCase().includes(q)
     );
   });

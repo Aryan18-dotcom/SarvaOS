@@ -17,10 +17,6 @@ export function DevStorageLogger() {
         data[key] = raw;
       }
     }
-
-    console.log(
-      "[Dev localStorage dump]:\n" + JSON.stringify(data, null, 2)
-    );
   }, []);
 
   return null;

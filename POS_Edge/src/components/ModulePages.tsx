@@ -8,7 +8,7 @@ import {
   type LocalInventoryItem,
   type LocalOrder,
 } from "../lib/localDb";
-import { saveInventoryOffline, syncLocalData } from "../lib/sync";
+import { flushSyncQueueNow, saveInventoryOffline } from "../lib/sync";
 import { formatTokenNumber } from "../lib/escpos";
 import type { AppSession } from "../lib/types";
 
@@ -111,7 +111,11 @@ export function PosPage({ session }: Props) {
     }
     try {
       const deviceId = await window.sarvaDesktop.getDeviceId();
-      await syncLocalData(session.accessToken, deviceId, session.branch.id);
+      await flushSyncQueueNow({
+        accessToken: session.accessToken,
+        deviceId,
+        branchId: session.branch.id,
+      });
       setSyncMsg("Synced with cloud.");
       await load();
     } catch (err) {
@@ -199,11 +203,10 @@ export function PosPage({ session }: Props) {
                     </td>
                     <td>
                       <span
-                        className={`badge ${
-                          ord.syncStatus === "SYNCED"
+                        className={`badge ${ord.syncStatus === "SYNCED"
                             ? "badge-ok"
                             : "badge-warn"
-                        }`}
+                          }`}
                       >
                         {ord.syncStatus}
                       </span>
@@ -314,11 +317,10 @@ export function InventoryPage({ session }: Props) {
                     <td>{item.unit}</td>
                     <td>
                       <span
-                        className={`badge ${
-                          item.syncStatus === "SYNCED"
+                        className={`badge ${item.syncStatus === "SYNCED"
                             ? "badge-ok"
                             : "badge-warn"
-                        }`}
+                          }`}
                       >
                         {item.syncStatus}
                       </span>

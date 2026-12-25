@@ -1,1 +1,0 @@
-Shared Zod schemas belong here when they are consumed by both the Next.js frontend and Express backend. Keep server authorization decisions in the backend; shared validation never replaces server-side validation.

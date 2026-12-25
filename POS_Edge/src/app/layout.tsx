@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import "./globals.css";
-import { SyncAgent } from "../components/SyncAgent";
 import { DevStorageLogger } from "../components/DevStorageLogger";
 
 export const metadata: Metadata = {
@@ -15,7 +14,6 @@ export default function RootLayout({
     <html lang="en">
       <body>
         <DevStorageLogger />
-        <SyncAgent />
         {children}
       </body>
     </html>

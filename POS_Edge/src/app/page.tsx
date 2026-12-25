@@ -9,11 +9,12 @@ import {
   restoreOfflineSession,
 } from "../lib/session";
 import type { AppSession, OfflineLeaseClaims } from "../lib/types";
-import { syncLocalData } from "../lib/sync";
+import { checkCloudHealth, pullBranchMenu } from "../lib/sync";
 import { checkClockTamper, resetClockGuard } from "../lib/clockGuard";
 
-const DATA_SYNC_INTERVAL_MS = 5 * 1000;
+const HEALTH_CHECK_INTERVAL_MS = 15 * 1000;
 const TOKEN_ROTATE_INTERVAL_MS = 5 * 60 * 1000;
+const TOKEN_ROTATE_JITTER_MS = 20 * 1000; // spreads 50+ restaurants smoothly
 
 function decodeClaims(payload: string): OfflineLeaseClaims | null {
   try {
@@ -109,13 +110,19 @@ export default function Home() {
       setSession(updated);
       setIsCloudOnline(true);
 
+      // Piggyback one incremental menu pull on token/lease rotation
+      // so idle terminals still catch Owner Dashboard menu changes.
       let syncNote = "";
       try {
-        await syncLocalData(updated.accessToken, deviceId, updated.branch.id);
+        await pullBranchMenu({
+          accessToken: updated.accessToken,
+          branchId: updated.branch.id,
+          entitlementsVersion: (updated.subscription as any)?.entitlementsVersion ?? 0,
+        });
       } catch (syncErr) {
         const msg = syncErr instanceof Error ? syncErr.message : "";
         if (!msg.toLowerCase().includes("not configured")) {
-          syncNote = ` (Data sync pending: ${msg})`;
+          syncNote = ` (Menu pull pending: ${msg})`;
         }
       }
 
@@ -132,14 +139,14 @@ export default function Home() {
     }
   }
 
-  // LOOP 1 (Every 5 seconds): Sync local Dexie data <-> Cloud_Server & track connectivity
+  // LOOP 1 (Every 15 seconds): Lightweight GET /health heartbeat for Cloud status badge
   useEffect(() => {
     if (!session || !window.sarvaDesktop) return;
 
     let cancelled = false;
     let running = false;
 
-    const runDataSync = async () => {
+    const runHealthCheck = async () => {
       if (cancelled || running) return;
       if (!navigator.onLine) {
         setIsCloudOnline(false);
@@ -147,10 +154,15 @@ export default function Home() {
       }
       running = true;
       try {
-        const deviceId = await window.sarvaDesktop!.getDeviceId();
-        await syncLocalData(session.accessToken, deviceId, session.branch.id);
-        resetClockGuard();
-        if (!cancelled) setIsCloudOnline(true);
+        const ok = await checkCloudHealth();
+        if (cancelled) return;
+        setIsCloudOnline(ok);
+        if (ok) {
+          resetClockGuard();
+          setSession((prev) =>
+            prev && prev.offlineMode ? { ...prev, offlineMode: false } : prev
+          );
+        }
       } catch {
         if (!cancelled) setIsCloudOnline(false);
       } finally {
@@ -160,20 +172,21 @@ export default function Home() {
 
     const onOffline = () => setIsCloudOnline(false);
 
-    runDataSync();
-    const timer = window.setInterval(runDataSync, DATA_SYNC_INTERVAL_MS);
-    window.addEventListener("online", runDataSync);
+    void runHealthCheck();
+    const timer = window.setInterval(runHealthCheck, HEALTH_CHECK_INTERVAL_MS);
+    window.addEventListener("online", runHealthCheck);
     window.addEventListener("offline", onOffline);
 
     return () => {
       cancelled = true;
       window.clearInterval(timer);
-      window.removeEventListener("online", runDataSync);
+      window.removeEventListener("online", runHealthCheck);
       window.removeEventListener("offline", onOffline);
     };
-  }, [session?.branch.id, session?.accessToken]);
+  }, [session?.branch.id]);
 
-  // LOOP 2 (Every 5 minutes anchored to claims.issuedAt): Rotate tokens & renew 7d lease
+  // LOOP 2 (Every 5 minutes + random jitter anchored to claims.issuedAt):
+  // Rotate tokens, renew 7d lease, and run one incremental menu pull.
   useEffect(() => {
     if (!session || !window.sarvaDesktop) return;
 
@@ -194,7 +207,6 @@ export default function Home() {
         ? new Date(claims.graceExpiresAt).getTime()
         : Infinity;
 
-      // Soft warning banner inside final 24h or on clock rollback
       const hardLimit = isCloudOnline
         ? sessionEnd
         : Math.min(sessionEnd, graceEnd);
@@ -230,7 +242,11 @@ export default function Home() {
       const issuedMs = claims?.issuedAt
         ? new Date(claims.issuedAt).getTime()
         : now;
-      const delay = Math.max(1000, issuedMs + TOKEN_ROTATE_INTERVAL_MS - now);
+      const jitter = Math.floor(Math.random() * TOKEN_ROTATE_JITTER_MS);
+      const delay = Math.max(
+        1000,
+        issuedMs + TOKEN_ROTATE_INTERVAL_MS - now + jitter
+      );
 
       timeoutId = window.setTimeout(async () => {
         if (cancelled || !navigator.onLine) return;

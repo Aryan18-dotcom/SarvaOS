@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { UserButton, useUser } from "@clerk/nextjs";
+import { usePathname, useRouter } from "next/navigation";
+import { UserButton, useAuth, useUser } from "@clerk/nextjs";
 import { api } from "@/lib/api";
 import { OWNER_NAV_ITEMS, computeEffectiveFeatures } from "@/lib/features";
 import {
@@ -16,6 +16,9 @@ import {
   User,
   RefreshCw,
 } from "lucide-react";
+
+const ACCESS_TOKEN_KEY = "sarva_owner_access";
+const FEATURES_CACHE_KEY = "sarva_owner_features";
 
 const adminLinks = [
   { href: "/admin", label: "Overview", icon: LayoutDashboard },
@@ -38,56 +41,145 @@ export default function PortalShell({
   enabledFeatures?: string[];
 }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { user, isLoaded } = useUser();
-  const [ownerFeatures, setOwnerFeatures] = useState<string[]>(propFeatures || []);
+  const { isSignedIn, getToken } = useAuth();
+
+  // Initialize from sessionStorage cache so dynamic links stay visible on hard reload
+  const [ownerFeatures, setOwnerFeatures] = useState<string[]>(() => {
+    if (propFeatures) return propFeatures;
+    if (typeof window === "undefined") return [];
+    try {
+      const cached = sessionStorage.getItem(FEATURES_CACHE_KEY);
+      return cached ? JSON.parse(cached) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const clearSessionAndRedirect = useCallback(() => {
+    try {
+      sessionStorage.removeItem(ACCESS_TOKEN_KEY);
+      sessionStorage.removeItem(FEATURES_CACHE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    setOwnerFeatures([]);
+    router.replace("/owner/login");
+  }, [router]);
 
   useEffect(() => {
-    if (type !== "owner") return;
+    if (propFeatures) {
+      setOwnerFeatures(propFeatures);
+    }
+  }, [propFeatures]);
 
-    const token = sessionStorage.getItem("sarva_owner_access");
-    if (!token) return;
+  useEffect(() => {
+    if (type !== "owner" || !isLoaded) return;
 
-    const loadFeatures = () => {
+    // 1. No Clerk session -> clear local session & redirect to login
+    if (!isSignedIn) {
+      clearSessionAndRedirect();
+      return;
+    }
+
+    let cancelled = false;
+    let stream: EventSource | null = null;
+
+    const persistFeatures = (features: string[]) => {
+      if (cancelled) return;
+      setOwnerFeatures(features);
+      try {
+        sessionStorage.setItem(FEATURES_CACHE_KEY, JSON.stringify(features));
+      } catch {
+        // ignore storage errors
+      }
+      window.dispatchEvent(new CustomEvent("sarva:features-updated", { detail: features }));
+    };
+
+    const loadFeatures = (token: string) => {
       api<{ subscriptions?: any[] }>("/owner/overview", {}, token)
         .then((res) => {
-          setOwnerFeatures(computeEffectiveFeatures(res?.subscriptions || []));
+          const computed = computeEffectiveFeatures(res?.subscriptions || []);
+          persistFeatures(computed);
         })
         .catch(() => {
-          setOwnerFeatures([]);
+          if (cancelled) return;
+          stream?.close();
+          clearSessionAndRedirect();
         });
     };
 
-    // 1. Initial load once
-    if (!propFeatures) {
-      loadFeatures();
-    }
+    (async () => {
+      let token = sessionStorage.getItem(ACCESS_TOKEN_KEY) || "";
 
-    // 2. Subscribe to owner's live SSE stream
-    const apiBase =
-      process.env.NEXT_PUBLIC_API_URL || "http://localhost:4300/api/v1";
-    const stream = new EventSource(
-      `${apiBase}/owner/events/stream?token=${encodeURIComponent(token)}`
-    );
+      // If missing after a hard reload on a sub-page, exchange the Clerk token
+      if (!token) {
+        try {
+          const clerkToken = await getToken();
+          const profile = {
+            email: user?.primaryEmailAddress?.emailAddress,
+            phone: user?.primaryPhoneNumber?.phoneNumber,
+            name: user?.fullName || user?.username || "",
+            imageUrl: user?.imageUrl,
+          };
+          const session: any = await api(
+            "/auth/owner/exchange",
+            { method: "POST", body: JSON.stringify(profile) },
+            clerkToken || undefined
+          );
+          if (!session?.accessToken) {
+            throw new Error("Missing access token");
+          }
+          token = session.accessToken;
+          sessionStorage.setItem(ACCESS_TOKEN_KEY, token);
+        } catch {
+          if (!cancelled) {
+            clearSessionAndRedirect();
+          }
+          return;
+        }
+      }
 
-    const handleEntitlementChange = (e: Event) => {
-      // Re-fetch features so base plan + add-ons are always in sync
-      loadFeatures();
+      if (cancelled || !token) return;
 
-      // Notify active page (Dashboard, Branches, etc.) to refresh its data
-      window.dispatchEvent(
-        new CustomEvent("sarva:owner-data-updated", {
-          detail: JSON.parse((e as MessageEvent).data || "{}"),
-        })
+      // 2. Refresh entitlements on mount unless explicitly passed as props
+      if (!propFeatures) {
+        loadFeatures(token);
+      }
+
+      // 3. Subscribe to owner's live SSE stream
+      const apiBase =
+        process.env.NEXT_PUBLIC_API_URL || "http://localhost:4300/api/v1";
+      stream = new EventSource(
+        `${apiBase}/owner/events/stream?token=${encodeURIComponent(token)}`
       );
-    };
 
-    stream.addEventListener("restaurant:approved", handleEntitlementChange);
-    stream.addEventListener("subscription:updated", handleEntitlementChange);
+      const handleEntitlementChange = (e: Event) => {
+        loadFeatures(token);
+        window.dispatchEvent(
+          new CustomEvent("sarva:owner-data-updated", {
+            detail: JSON.parse((e as MessageEvent).data || "{}"),
+          })
+        );
+      };
+
+      stream.addEventListener("restaurant:approved", handleEntitlementChange);
+      stream.addEventListener("subscription:updated", handleEntitlementChange);
+
+      // 4. Stream error -> close, clear session, redirect to login
+      stream.onerror = () => {
+        if (cancelled) return;
+        stream?.close();
+        clearSessionAndRedirect();
+      };
+    })();
 
     return () => {
-      stream.close();
+      cancelled = true;
+      stream?.close();
     };
-  }, [type, propFeatures]);
+  }, [type, propFeatures, isLoaded, isSignedIn, getToken, user, clearSessionAndRedirect]);
 
   const ownerLinks = OWNER_NAV_ITEMS.filter(
     (item) => !item.featureKey || ownerFeatures.includes(item.featureKey)
@@ -110,7 +202,9 @@ export default function PortalShell({
 
           {type === "owner" &&
             ownerLinks.map((item) => {
-              const isActive = pathname === item.href;
+              const isActive =
+                pathname === item.href ||
+                (item.href !== "/owner" && pathname.startsWith(`${item.href}/`));
               return (
                 <Link
                   key={item.href}

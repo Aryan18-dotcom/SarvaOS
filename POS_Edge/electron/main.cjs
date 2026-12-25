@@ -1,7 +1,9 @@
 const { app, BrowserWindow, ipcMain, safeStorage } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
+const os = require("node:os");
 const crypto = require("node:crypto");
+const { execFile } = require("node:child_process");
 const { autoUpdater } = require("electron-updater");
 const net = require("node:net");
 
@@ -34,7 +36,7 @@ function setupAutoUpdater() {
     sendUpdateStatus({
       status: "available",
       version: info.version,
-      releaseNotes: typeof info.releaseNotes === "string" ? info.releaseNotes : undefined
+      releaseNotes: typeof info.releaseNotes === "string" ? info.releaseNotes : undefined,
     });
   });
 
@@ -50,7 +52,7 @@ function setupAutoUpdater() {
     sendUpdateStatus({
       status: "downloaded",
       version: info.version,
-      releaseNotes: typeof info.releaseNotes === "string" ? info.releaseNotes : undefined
+      releaseNotes: typeof info.releaseNotes === "string" ? info.releaseNotes : undefined,
     });
   });
 
@@ -58,8 +60,8 @@ function setupAutoUpdater() {
     sendUpdateStatus({ status: "error", message: err?.message || "Update check failed" });
   });
 
-  setTimeout(() => autoUpdater.checkForUpdates().catch(() => {}), 5000);
-  setInterval(() => autoUpdater.checkForUpdates().catch(() => {}), 4 * 60 * 60 * 1000);
+  setTimeout(() => autoUpdater.checkForUpdates().catch(() => { }), 5000);
+  setInterval(() => autoUpdater.checkForUpdates().catch(() => { }), 4 * 60 * 60 * 1000);
 }
 
 function createWindow() {
@@ -74,8 +76,8 @@ function createWindow() {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true
-    }
+      sandbox: true,
+    },
   });
 
   if (!app.isPackaged) {
@@ -145,7 +147,11 @@ ipcMain.handle("app:get-version", async () => app.getVersion());
 
 ipcMain.handle("updater:check", async () => {
   if (!app.isPackaged) {
-    return { status: "dev", version: app.getVersion(), message: "Auto-update runs only in the installed .exe build." };
+    return {
+      status: "dev",
+      version: app.getVersion(),
+      message: "Auto-update runs only in the installed .exe build.",
+    };
   }
   await autoUpdater.checkForUpdates();
   return { status: "checking", version: app.getVersion() };
@@ -171,9 +177,154 @@ app.on("activate", () => {
   if (BrowserWindow.getAllWindows().length === 0) createWindow();
 });
 
+// ---- Printer Enumeration & Live Discovery ----
+
 ipcMain.handle("printer:list-os", async (event) => {
   return event.sender.getPrintersAsync();
 });
+
+// 1. Live Wired (USB / OS Installed) Printers
+ipcMain.handle("printers:scan-wired", async (event) => {
+  const list = await event.sender.getPrintersAsync();
+  return list.map((p) => ({
+    name: p.name,
+    displayName: p.displayName || p.name,
+    description: p.description || "",
+    isDefault: Boolean(p.isDefault),
+    status: p.status,
+  }));
+});
+
+// 2. Live Wi-Fi / LAN Printer Scanner (probes TCP port 9100 on local /24 subnet)
+ipcMain.handle("printers:scan-wifi", async (_event, customPort = 9100) => {
+  const port = Number(customPort) || 9100;
+  const interfaces = os.networkInterfaces();
+  const prefixes = new Set();
+
+  for (const name of Object.keys(interfaces)) {
+    for (const info of interfaces[name] || []) {
+      if (info.family === "IPv4" && !info.internal) {
+        const parts = info.address.split(".");
+        if (parts.length === 4) {
+          prefixes.add(`${parts[0]}.${parts[1]}.${parts[2]}`);
+        }
+      }
+    }
+  }
+
+  const fetchPrinterName = async (host) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 800);
+    try {
+      // Try HP / standard XML device info first
+      const res = await fetch(`http://${host}/DevMgmt/ProductConfigDyn.xml`, {
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        const xml = await res.text();
+        const match = xml.match(/<dd:MakeAndModel>(.*?)<\/dd:MakeAndModel>/i);
+        if (match && match[1]) return match[1].trim();
+      }
+    } catch {
+      // Ignore if printer doesn't expose HP XML
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const controller2 = new AbortController();
+    const timer2 = setTimeout(() => controller2.abort(), 600);
+    try {
+      // Fallback: check HTML <title> on printer's embedded web UI
+      const res = await fetch(`http://${host}/`, { signal: controller2.signal });
+      if (res.ok) {
+        const html = await res.text();
+        const titleMatch = html.match(/<title[^>]*>(.*?)<\/title>/i);
+        if (titleMatch && titleMatch[1]) {
+          const clean = titleMatch[1].replace(/\s+/g, " ").trim();
+          if (clean.length > 2 && clean.length < 80) return clean;
+        }
+      }
+    } catch {
+      // Thermal printers often have no web UI; keep fallback name
+    } finally {
+      clearTimeout(timer2);
+    }
+
+    return `Network Printer (${host})`;
+  };
+
+  const probe = (host) =>
+    new Promise((resolve) => {
+      const socket = new net.Socket();
+      let done = false;
+      const finish = (open) => {
+        if (done) return;
+        done = true;
+        socket.destroy();
+        resolve(open ? host : null);
+      };
+      socket.setTimeout(350);
+      socket.once("connect", () => finish(true));
+      socket.once("timeout", () => finish(false));
+      socket.once("error", () => finish(false));
+      socket.connect(port, host);
+    });
+
+  const openHosts = [];
+  for (const prefix of prefixes) {
+    const hosts = [];
+    for (let i = 1; i <= 254; i++) hosts.push(`${prefix}.${i}`);
+
+    for (let i = 0; i < hosts.length; i += 32) {
+      const batch = hosts.slice(i, i + 32).map(probe);
+      const results = await Promise.all(batch);
+      for (const h of results) {
+        if (h) openHosts.push(h);
+      }
+    }
+  }
+
+  return Promise.all(
+    openHosts.map(async (host) => ({
+      host,
+      port,
+      name: await fetchPrinterName(host),
+    }))
+  );
+});
+
+// 3. Live Bluetooth Devices (Windows paired/present BT devices via PowerShell)
+ipcMain.handle("printers:scan-bluetooth", async () => {
+  return new Promise((resolve) => {
+    if (process.platform !== "win32") {
+      return resolve([]);
+    }
+    const psCmd =
+      "Get-PnpDevice -Class Bluetooth | Where-Object { $_.Status -eq 'OK' -and $_.FriendlyName } | Select-Object FriendlyName, InstanceId | ConvertTo-Json -Compress";
+    execFile(
+      "powershell.exe",
+      ["-NoProfile", "-Command", psCmd],
+      { timeout: 6000 },
+      (err, stdout) => {
+        if (err || !stdout.trim()) return resolve([]);
+        try {
+          const parsed = JSON.parse(stdout);
+          const arr = Array.isArray(parsed) ? parsed : [parsed];
+          resolve(
+            arr.map((d) => ({
+              name: d.FriendlyName,
+              id: d.InstanceId,
+            }))
+          );
+        } catch {
+          resolve([]);
+        }
+      }
+    );
+  });
+});
+
+// ---- Printing ----
 
 ipcMain.handle("printer:print-raw-wifi", async (_event, { host, port = 9100, bytes }) => {
   return new Promise((resolve, reject) => {
@@ -196,7 +347,7 @@ ipcMain.handle("printer:print-raw-wifi", async (_event, { host, port = 9100, byt
   });
 });
 
-ipcMain.handle("printer:print-os-silent", async (event, { deviceName, html }) => {
+ipcMain.handle("printer:print-os-silent", async (_event, { deviceName, html }) => {
   const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
   try {
     await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);

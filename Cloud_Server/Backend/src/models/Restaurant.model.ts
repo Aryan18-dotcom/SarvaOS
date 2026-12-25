@@ -9,6 +9,8 @@ const RestaurantSchema = new Schema(
     status: { type: String, enum: ["ACTIVE", "FROZEN", "CLOSED"], default: "ACTIVE", index: true },
     subscriptionId: { type: Schema.Types.ObjectId, ref: "Subscription" },
     featureOverrides: { type: Map, of: Boolean, default: {} },
+    upiId: { type: String, trim: true, default: "" },
+    upiPayerName: { type: String, trim: true, default: "" },
     entitlementsVersion: { type: Number, required: true, default: 1 }
   },
   { timestamps: true }

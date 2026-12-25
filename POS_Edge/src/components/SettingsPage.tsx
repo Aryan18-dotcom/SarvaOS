@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { AppSession } from "../lib/types";
+import { syncAllFromCloud } from "../lib/sync";
 import { LeaseCountdown } from "./LeaseCountdown";
 import { PrinterSettingsPage } from "./PrinterSettingsPage";
 
@@ -29,7 +30,27 @@ export function SettingsPage({ session, onSyncFeatures }: Props) {
     setSyncMsg("");
     try {
       const result = await onSyncFeatures();
-      setSyncMsg(result.message);
+      const fullPull = await syncAllFromCloud({
+        accessToken: session.accessToken,
+        branchId: session.branch.id,
+        entitlementsVersion: (session as any).entitlementsVersion ?? 0,
+      });
+
+      if (result.ok && fullPull.ok) {
+        setSyncMsg(
+          `${result.message} Full data sync complete (${fullPull.count} menu items & UPI settings refreshed).`
+        );
+      } else if (fullPull.ok) {
+        setSyncMsg(
+          `Synced ${fullPull.count} menu items & UPI settings. ${result.message}`
+        );
+      } else {
+        setSyncMsg(result.message);
+      }
+    } catch (err) {
+      setSyncMsg(
+        err instanceof Error ? err.message : "Sync failed. Check connection."
+      );
     } finally {
       setSyncing(false);
     }
@@ -96,7 +117,7 @@ export function SettingsPage({ session, onSyncFeatures }: Props) {
             <span className="eyebrow">SUBSCRIPTION & ENTITLEMENTS</span>
             <h3>Plan & Enabled Features</h3>
             <p className="muted-note">
-              Refresh your offline lease immediately after an Owner upgrades or changes your subscription plan.
+              Refresh your offline lease, menu, and restaurant UPI ID immediately after an Owner makes changes.
             </p>
           </div>
           <button
@@ -121,7 +142,7 @@ export function SettingsPage({ session, onSyncFeatures }: Props) {
         </div>
         <div className="status-row" style={{ alignItems: "center" }}>
           <span>Offline lease</span>
-          <LeaseCountdown session={session} />
+          <LeaseCountdown session={session} isOnline={navigator.onLine} />
         </div>
         <div className="status-row">
           <span>Enabled features</span>
