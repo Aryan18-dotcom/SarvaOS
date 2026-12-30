@@ -2,6 +2,8 @@ import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import { env } from "../config/env";
 import { RefreshSession } from "../models/RefreshSession.model";
+import { Admin } from "../models/Admin.model";
+import { User } from "../models/User.model";
 
 export async function issueTokens(subjectId: string, subjectType: "ADMIN" | "OWNER", role: string, mustChangePassword = false) {
   const accessToken = jwt.sign({ type: "access", subjectType, role, mustChangePassword }, env.JWT_ACCESS_SECRET, { subject: subjectId, expiresIn: env.ACCESS_TOKEN_TTL as jwt.SignOptions["expiresIn"] });
@@ -20,12 +22,10 @@ export async function rotateRefreshToken(rawToken: string) {
   let role = session.subjectType === "ADMIN" ? "SUPER_ADMIN" : "OWNER";
   let mustChange = false;
   if (session.subjectType === "ADMIN") {
-    const { Admin } = await import("../models/Admin.model");
     const admin = await Admin.findById(session.subjectId);
     if (!admin || admin.status !== "ACTIVE") return null;
     mustChange = admin.mustChangePassword;
   } else {
-    const { User } = await import("../models/User.model");
     const user = await User.findById(session.subjectId);
     if (!user || user.status !== "ACTIVE") return null;
   }

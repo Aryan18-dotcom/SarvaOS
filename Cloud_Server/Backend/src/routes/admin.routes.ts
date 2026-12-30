@@ -3,7 +3,6 @@ import * as controller from "../controllers/admin.controller";
 import { requireAppAccess, requireAdmin } from "../middleware/auth.middleware";
 import { asyncHandler } from "../utils/asyncHandler";
 import { addAdminEventClient } from "../utils/adminEvents";
-import { getTempSyncData } from "./posApp.routes";
 const router = Router();
 router.use(requireAppAccess, requireAdmin);
 router.get("/overview", asyncHandler(controller.overview));
