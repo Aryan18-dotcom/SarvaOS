@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import FeatureShell from "../components/FeatureShell";
 import {
   buildSession,
@@ -16,6 +16,34 @@ const HEALTH_CHECK_INTERVAL_MS = 15 * 1000;
 const TOKEN_ROTATE_INTERVAL_MS = 5 * 60 * 1000;
 const TOKEN_ROTATE_JITTER_MS = 20 * 1000; // spreads 50+ restaurants smoothly
 
+type LowStockAlertItem = {
+  id: string;
+  kind: "RAW" | "PREP";
+  name: string;
+  quantity: number;
+  unit: string;
+  lowStockThreshold: number;
+};
+
+const SAMPLE_LOW_STOCK_TRIAL: LowStockAlertItem[] = [
+  {
+    id: "trial-raw-paneer",
+    kind: "RAW",
+    name: "Paneer",
+    quantity: 1.2,
+    unit: "kg",
+    lowStockThreshold: 5,
+  },
+  {
+    id: "trial-prep-sauce",
+    kind: "PREP",
+    name: "Pizza Sauce Batch",
+    quantity: 80,
+    unit: "ml",
+    lowStockThreshold: 100,
+  },
+];
+
 function decodeClaims(payload: string): OfflineLeaseClaims | null {
   try {
     const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
@@ -23,6 +51,45 @@ function decodeClaims(payload: string): OfflineLeaseClaims | null {
     return JSON.parse(atob(padded)) as OfflineLeaseClaims;
   } catch {
     return null;
+  }
+}
+
+async function triggerSystemLowStockNotification(items: LowStockAlertItem[]) {
+  if (!items.length || typeof window === "undefined") return;
+
+  const title =
+    items.length === 1
+      ? `Low Stock Alert: ${items[0].name}`
+      : `Low Stock Alert (${items.length} items)`;
+
+  const body = items
+    .slice(0, 4)
+    .map(
+      (a) =>
+        `${a.name}: ${a.quantity} ${a.unit} left (limit: ${a.lowStockThreshold} ${a.unit})`
+    )
+    .join("\n");
+
+  const desktop = window.sarvaDesktop as
+    | { showNotification?: (p: { title: string; body: string }) => Promise<boolean> }
+    | undefined;
+
+  if (desktop?.showNotification) {
+    try {
+      await desktop.showNotification({ title, body });
+      return;
+    } catch {
+      // Fallback to Web Notification API
+    }
+  }
+
+  if ("Notification" in window) {
+    if (Notification.permission === "default") {
+      await Notification.requestPermission().catch(() => {});
+    }
+    if (Notification.permission === "granted") {
+      new Notification(title, { body, silent: false });
+    }
   }
 }
 
@@ -41,6 +108,47 @@ export default function Home() {
     reason: string;
     seconds: number;
   } | null>(null);
+  const [lowStockAlerts, setLowStockAlerts] = useState<LowStockAlertItem[]>([]);
+
+  const dismissAlert = useCallback((key: string) => {
+    setLowStockAlerts((prev) => prev.filter((a) => `${a.kind}:${a.id}` !== key));
+  }, []);
+
+  const triggerTrialLowStockAlert = useCallback(() => {
+    if (typeof window === "undefined") return;
+    window.dispatchEvent(
+      new CustomEvent("sarva:low-stock-alert", {
+        detail: { items: SAMPLE_LOW_STOCK_TRIAL },
+      })
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!session) return;
+    if (typeof window !== "undefined" && "Notification" in window) {
+      if (Notification.permission === "default") {
+        void Notification.requestPermission().catch(() => {});
+      }
+    }
+
+    const onLowStock = (event: Event) => {
+      const detail = (event as CustomEvent<{ items?: LowStockAlertItem[] }>).detail;
+      const incoming = Array.isArray(detail?.items) ? detail.items : [];
+      if (!incoming.length) return;
+
+      setLowStockAlerts((prev) => {
+        const map = new Map<string, LowStockAlertItem>();
+        for (const item of prev) map.set(`${item.kind}:${item.id}`, item);
+        for (const item of incoming) map.set(`${item.kind}:${item.id}`, item);
+        return Array.from(map.values());
+      });
+
+      void triggerSystemLowStockNotification(incoming);
+    };
+
+    window.addEventListener("sarva:low-stock-alert", onLowStock);
+    return () => window.removeEventListener("sarva:low-stock-alert", onLowStock);
+  }, [session]);
 
   useEffect(() => {
     if (!sessionExpiredWarning) return;
@@ -64,9 +172,7 @@ export default function Home() {
     }
     localStorage.removeItem("sarvaos.offline-session.v1");
     setExpiryBanner(null);
-    setSessionExpiredWarning((current) =>
-      current ?? { reason, seconds: 5 }
-    );
+    setSessionExpiredWarning((current) => current ?? { reason, seconds: 5 });
   }
 
   const sessionExpiredOverlay = sessionExpiredWarning ? (
@@ -84,6 +190,79 @@ export default function Home() {
       </div>
     </div>
   ) : null;
+
+  const lowStockToast =
+    session && lowStockAlerts.length > 0 ? (
+      <div
+        role="alert"
+        aria-live="assertive"
+        style={{
+          position: "fixed",
+          right: 20,
+          bottom: 20,
+          zIndex: 1200,
+          width: "min(390px, calc(100vw - 32px))",
+          background: "#fff5f3",
+          border: "1px solid #f0b4a8",
+          borderRadius: 14,
+          padding: 16,
+          boxShadow: "0 18px 42px rgba(16, 36, 29, 0.22)",
+          display: "grid",
+          gap: 10,
+        }}
+      >
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+          <span className="eyebrow" style={{ color: "#b42318" }}>
+            LOW INVENTORY ALERT
+          </span>
+          <button
+            type="button"
+            className="btn-secondary"
+            style={{ padding: "4px 9px", fontSize: 11 }}
+            onClick={() => setLowStockAlerts([])}
+          >
+            Clear all
+          </button>
+        </div>
+
+        <div style={{ display: "grid", gap: 6, maxHeight: 220, overflowY: "auto" }}>
+          {lowStockAlerts.map((item) => {
+            const key = `${item.kind}:${item.id}`;
+            return (
+              <div
+                key={key}
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: "8px 10px",
+                  borderRadius: 9,
+                  background: "#ffffff",
+                  border: "1px solid #f3d4cc",
+                  fontSize: 12,
+                }}
+              >
+                <div>
+                  <strong style={{ color: "#14221d" }}>{item.name}</strong>{" "}
+                  <span style={{ color: "#617069" }}>({item.kind})</span>
+                  <div style={{ color: "#b42318", fontWeight: 600, marginTop: 2 }}>
+                    {item.quantity} {item.unit} left · limit {item.lowStockThreshold} {item.unit}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn-link"
+                  onClick={() => dismissAlert(key)}
+                >
+                  Dismiss
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    ) : null;
 
   useEffect(() => {
     let active = true;
@@ -161,8 +340,6 @@ export default function Home() {
       setSession(updated);
       setIsCloudOnline(true);
 
-      // Piggyback one incremental menu pull on token/lease rotation
-      // so idle terminals still catch Owner Dashboard menu changes.
       let syncNote = "";
       try {
         await pullBranchMenu({
@@ -236,8 +413,7 @@ export default function Home() {
     };
   }, [session?.branch.id]);
 
-  // LOOP 2 (Every 5 minutes + random jitter anchored to claims.issuedAt):
-  // Rotate tokens, renew 7d lease, and run one incremental menu pull.
+  // LOOP 2 (Every 5 minutes + random jitter anchored to claims.issuedAt)
   useEffect(() => {
     if (!session || !window.sarvaDesktop) return;
 
@@ -260,9 +436,7 @@ export default function Home() {
         ? new Date(claims.graceExpiresAt).getTime()
         : Infinity;
 
-      const hardLimit = isCloudOnline
-        ? sessionEnd
-        : Math.min(sessionEnd, graceEnd);
+      const hardLimit = isCloudOnline ? sessionEnd : Math.min(sessionEnd, graceEnd);
       const remaining = hardLimit - now;
 
       if (tampered && !isCloudOnline) {
@@ -280,20 +454,17 @@ export default function Home() {
         setExpiryBanner(null);
       }
 
-      // Hard stop: 14-day root session expired -> force logout
       if (now >= sessionEnd) {
         void expireSession("Your login session has expired.");
         return;
       }
 
-      // Hard stop while offline: 7-day lease + grace expired -> force logout
       if (!isCloudOnline && now >= graceEnd) {
         void expireSession("Your offline lease and grace period have expired.");
         return;
       }
 
-      const expirationAt = hardLimit;
-      const expirationDelay = Math.max(1, expirationAt - now);
+      const expirationDelay = Math.max(1, hardLimit - now);
       hardStopTimeoutId = window.setTimeout(() => {
         if (cancelled) return;
         void expireSession(
@@ -303,14 +474,9 @@ export default function Home() {
         );
       }, expirationDelay);
 
-      const issuedMs = claims?.issuedAt
-        ? new Date(claims.issuedAt).getTime()
-        : now;
+      const issuedMs = claims?.issuedAt ? new Date(claims.issuedAt).getTime() : now;
       const jitter = Math.floor(Math.random() * TOKEN_ROTATE_JITTER_MS);
-      const delay = Math.max(
-        1000,
-        issuedMs + TOKEN_ROTATE_INTERVAL_MS - now + jitter
-      );
+      const delay = Math.max(1000, issuedMs + TOKEN_ROTATE_INTERVAL_MS - now + jitter);
 
       timeoutId = window.setTimeout(async () => {
         if (cancelled || !navigator.onLine) return;
@@ -357,6 +523,7 @@ export default function Home() {
     if (window.sarvaDesktop) await window.sarvaDesktop.clearRefreshToken();
     localStorage.removeItem("sarvaos.offline-session.v1");
     setExpiryBanner(null);
+    setLowStockAlerts([]);
     setSession(null);
   }
 
@@ -397,6 +564,24 @@ export default function Home() {
           onLogout={logout}
           onSyncFeatures={syncFeaturesNow}
         />
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={triggerTrialLowStockAlert}
+          style={{
+            position: "fixed",
+            left: 20,
+            bottom: 20,
+            zIndex: 1150,
+            fontSize: 11,
+            fontWeight: 700,
+            padding: "7px 12px",
+            boxShadow: "0 6px 18px rgba(16, 36, 29, 0.14)",
+          }}
+        >
+          Test Alert
+        </button>
+        {lowStockToast}
       </>
     );
   }
@@ -405,77 +590,77 @@ export default function Home() {
     <>
       {sessionExpiredOverlay}
       <main className="login-layout">
-      <section className="login-story">
-        <div className="brand">
-          <span className="brand-symbol">S</span>
-          <span>
-            SarvaOS<small>RESTAURANT OPERATING SYSTEM</small>
-          </span>
-        </div>
-        <div className="story-content">
-          <span className="eyebrow">THE OPERATING SYSTEM FOR HOSPITALITY</span>
-          <h1>
-            Run your floor.
-            <br />
-            <em>Own your flow.</em>
-          </h1>
-          <p>
-            One calm workspace for service, inventory and the everyday rhythm of
-            your restaurant.
-          </p>
-        </div>
-        <div className="story-footer">
-          <span>LOCAL-FIRST OPERATIONS</span>
-          <span>BUILT FOR THE REAL WORLD</span>
-        </div>
-      </section>
-      <section className="login-panel">
-        <div className="login-box">
-          <span className="eyebrow">WELCOME BACK</span>
-          <h2>Sign in to SarvaOS</h2>
-          <p className="subtext">
-            Use your cloud owner credentials to unlock this branch workspace.
-          </p>
-          <form onSubmit={submit}>
-            <label>
-              Login ID
-              <input
-                autoComplete="username"
-                value={loginId}
-                onChange={(e) => setLoginId(e.target.value)}
-                placeholder="Enter your login ID"
-                required
-              />
-            </label>
-            <label>
-              Password
-              <input
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter your password"
-                required
-              />
-            </label>
-            {error && <div className="form-error">{error}</div>}
-            <button className="primary-button" disabled={busy}>
-              {busy ? "Signing in…" : "Sign in securely"}
-              <span>↗</span>
-            </button>
-          </form>
-          <div className="login-note">
-            <span className="lock-mark">◈</span>
+        <section className="login-story">
+          <div className="brand">
+            <span className="brand-symbol">S</span>
             <span>
-              Internet is required to sign in. Once a valid offline lease is
-              issued, daily POS operations continue locally.
+              SarvaOS<small>RESTAURANT OPERATING SYSTEM</small>
             </span>
           </div>
-        </div>
-        <div className="panel-foot">
-          SARVAOS EDGE <span>PHASE 02 · DESKTOP WORKSPACE</span>
-        </div>
-      </section>
+          <div className="story-content">
+            <span className="eyebrow">THE OPERATING SYSTEM FOR HOSPITALITY</span>
+            <h1>
+              Run your floor.
+              <br />
+              <em>Own your flow.</em>
+            </h1>
+            <p>
+              One calm workspace for service, inventory and the everyday rhythm of
+              your restaurant.
+            </p>
+          </div>
+          <div className="story-footer">
+            <span>LOCAL-FIRST OPERATIONS</span>
+            <span>BUILT FOR THE REAL WORLD</span>
+          </div>
+        </section>
+        <section className="login-panel">
+          <div className="login-box">
+            <span className="eyebrow">WELCOME BACK</span>
+            <h2>Sign in to SarvaOS</h2>
+            <p className="subtext">
+              Use your cloud owner credentials to unlock this branch workspace.
+            </p>
+            <form onSubmit={submit}>
+              <label>
+                Login ID
+                <input
+                  autoComplete="username"
+                  value={loginId}
+                  onChange={(e) => setLoginId(e.target.value)}
+                  placeholder="Enter your login ID"
+                  required
+                />
+              </label>
+              <label>
+                Password
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter your password"
+                  required
+                />
+              </label>
+              {error && <div className="form-error">{error}</div>}
+              <button className="primary-button" disabled={busy}>
+                {busy ? "Signing in…" : "Sign in securely"}
+                <span>↗</span>
+              </button>
+            </form>
+            <div className="login-note">
+              <span className="lock-mark">◈</span>
+              <span>
+                Internet is required to sign in. Once a valid offline lease is
+                issued, daily POS operations continue locally.
+              </span>
+            </div>
+          </div>
+          <div className="panel-foot">
+            SARVAOS EDGE <span>PHASE 02 · DESKTOP WORKSPACE</span>
+          </div>
+        </section>
       </main>
     </>
   );

@@ -1,7 +1,12 @@
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { login, logout, refresh } from "../controllers/posAuth.controller.js";
-import { getSyncAppFeed, syncPull, syncPush } from "../controllers/posSync.controller.js";
+import {
+  getSyncAppFeed,
+  setBranchMenuAvailability,
+  syncPull,
+  syncPush,
+} from "../controllers/posSync.controller.js";
 import { requirePosAuth } from "../middleware/posAuth.middleware.js";
 
 const router = Router();
@@ -17,6 +22,7 @@ router.post("/auth/refresh", authLimiter, refresh);
 router.post("/auth/logout", logout);
 router.post("/sync/push", requirePosAuth, syncPush);
 router.get("/sync/pull", requirePosAuth, syncPull);
+router.patch("/menu/:itemId/availability", requirePosAuth, setBranchMenuAvailability);
 router.get("/sync-app", getSyncAppFeed);
 
 export default router;

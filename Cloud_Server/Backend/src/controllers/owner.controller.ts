@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import crypto from "crypto";
 import { z } from "zod";
 import {
   createApplication,
@@ -59,6 +60,23 @@ const createBranchSchema = z.object({
     })
     .optional(),
 });
+
+function parseGeoPoint(input: any): { type: "Point"; coordinates: [number, number] } | undefined {
+  if (!input) return undefined;
+  const lat = Number(input.lat ?? input.latitude);
+  const lng = Number(input.lng ?? input.longitude);
+  if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+    return { type: "Point", coordinates: [lng, lat] };
+  }
+  if (Array.isArray(input.coordinates) && input.coordinates.length === 2) {
+    const cLng = Number(input.coordinates[0]);
+    const cLat = Number(input.coordinates[1]);
+    if (Number.isFinite(cLat) && Number.isFinite(cLng) && Math.abs(cLat) <= 90 && Math.abs(cLng) <= 180) {
+      return { type: "Point", coordinates: [cLng, cLat] };
+    }
+  }
+  return undefined;
+}
 
 function normalizeSubscription(sub: any) {
   const addonFeatures = Array.isArray(sub?.addonFeatures)
@@ -162,12 +180,7 @@ export async function createBranch(req: Request, res: Response) {
   const parsed = createBranchSchema.safeParse(req.body);
   if (!parsed.success) {
     console.log("createBranch validation error:", parsed.error.flatten());
-    return fail(
-      res,
-      400,
-      "VALIDATION_ERROR",
-      "Invalid branch details"
-    );
+    return fail(res, 400, "VALIDATION_ERROR", "Invalid branch details");
   }
 
   const ownerId = req.auth!.subjectId;
@@ -223,7 +236,8 @@ export async function createBranch(req: Request, res: Response) {
         res,
         403,
         "BRANCH_LIMIT_REACHED",
-        `Branch limit reached (${currentBranches}/${branchLimit}) for your ${plan?.name || subscription.planCode
+        `Branch limit reached (${currentBranches}/${branchLimit}) for your ${
+          plan?.name || subscription.planCode
         } plan.`
       );
     }
@@ -234,15 +248,61 @@ export async function createBranch(req: Request, res: Response) {
     code: parsed.data.code.toUpperCase(),
   });
 
+  // Seed this new branch's own independent copy of all active master menu items
+  const newBranchId = (branch as any)?._id ?? (branch as any)?.id;
+  let syncedMenuItems = 0;
+
+  if (newBranchId) {
+    const masterItems = await Item.find({
+      ownerId,
+      restaurantId: restaurant._id,
+      isActive: true,
+    })
+      .select("_id categoryId")
+      .lean();
+
+    if (masterItems.length > 0) {
+      const ops = masterItems.map((item) => ({
+        updateOne: {
+          filter: { branchId: newBranchId, itemId: item._id },
+          update: {
+            $setOnInsert: {
+              ownerId,
+              restaurantId: restaurant._id,
+              branchId: newBranchId,
+              categoryId: item.categoryId,
+              itemId: item._id,
+              isAvailable: true,
+              createdBy: ownerId,
+            },
+          },
+          upsert: true,
+        },
+      }));
+      await Menu.bulkWrite(ops);
+      syncedMenuItems = masterItems.length;
+    }
+  }
+
   await audit({
     actorType: "OWNER",
     actorId: ownerId,
     action: "BRANCH_CREATED",
     resourceType: "Branch",
-    resourceId: branch.id,
+    resourceId: String(newBranchId || branch.id),
   });
 
-  return ok(res, branch, "Branch created", 201);
+  return ok(
+    res,
+    {
+      ...(typeof (branch as any)?.toObject === "function"
+        ? (branch as any).toObject()
+        : branch),
+      syncedMenuItems,
+    },
+    "Branch created",
+    201
+  );
 }
 
 export async function updateBranch(req: Request, res: Response) {
@@ -293,7 +353,75 @@ export async function deleteBranch(req: Request, res: Response) {
   return res.json({ success: true, deletedId: id });
 }
 
+// PATCH /api/v1/owner/restaurants/:id/qr-settings
+export async function updateRestaurantQrSettings(req: Request, res: Response) {
+  try {
+    const ownerId = getOwnerId(req);
+    const { id } = req.params;
+    const { lat, lng, location, qrRadiusMeters, qrGeofenceEnabled } = req.body;
 
+    const update: Record<string, any> = {};
+    const geo = parseGeoPoint(location ?? { lat, lng });
+    if (geo) update.location = geo;
+
+    if (qrRadiusMeters !== undefined) {
+      const r = Number(qrRadiusMeters);
+      if (Number.isFinite(r) && r >= 50 && r <= 1000) {
+        update.qrRadiusMeters = r;
+      }
+    }
+    if (typeof qrGeofenceEnabled === "boolean") {
+      update.qrGeofenceEnabled = qrGeofenceEnabled;
+    }
+
+    const updated = await Restaurant.findOneAndUpdate(
+      { _id: id, ownerId },
+      { $set: update },
+      { new: true }
+    ).lean();
+
+    if (!updated) return fail(res, 404, "NOT_FOUND", "Restaurant not found.");
+    return ok(res, updated, "Restaurant QR settings updated");
+  } catch (err: any) {
+    return fail(res, 500, "SERVER_ERROR", err?.message || "Failed to update QR settings.");
+  }
+}
+
+// PATCH /api/v1/owner/branches/:id/qr-settings
+export async function updateBranchQrSettings(req: Request, res: Response) {
+  try {
+    const ownerId = getOwnerId(req);
+    const { id } = req.params;
+    const { lat, lng, location, qrRadiusMeters, qrGeofenceEnabled } = req.body;
+
+    const branch = await Branch.findById(id);
+    if (!branch) return fail(res, 404, "NOT_FOUND", "Branch not found.");
+
+    const restaurant = await Restaurant.findOne({
+      _id: branch.restaurantId,
+      ownerId,
+    }).lean();
+    if (!restaurant) return fail(res, 403, "FORBIDDEN", "Not authorized to update this branch.");
+
+    const geo = parseGeoPoint(location ?? { lat, lng });
+    if (geo) branch.location = geo as any;
+
+    if (qrRadiusMeters !== undefined) {
+      const r = Number(qrRadiusMeters);
+      if (Number.isFinite(r) && r >= 50 && r <= 1000) {
+        branch.qrRadiusMeters = r;
+      }
+    }
+    if (typeof qrGeofenceEnabled === "boolean") {
+      branch.qrGeofenceEnabled = qrGeofenceEnabled;
+    }
+
+    await branch.save();
+    return ok(res, branch, "Branch QR settings updated");
+  } catch (err: any) {
+    return fail(res, 500, "SERVER_ERROR", err?.message || "Failed to update branch QR settings.");
+  }
+}
 
 function getOwnerId(req: Request): string {
   return String(
@@ -377,13 +505,14 @@ export async function listMenuCategories(req: Request, res: Response) {
 }
 
 // POST /api/v1/owner/menu/items
-// Creates master item (with sizes/variants & add-ons/modifierGroups) AND seeds a Menu copy for all branches
+// Creates master item (with sizes/variants & add-ons/modifierGroups) AND seeds a Menu copy for selected or all branches
 export async function createMenuItem(req: Request, res: Response) {
   try {
     const ownerId = getOwnerId(req);
     const {
       restaurantId,
       categoryId,
+      branchIds,
       name,
       description = "",
       price,
@@ -477,8 +606,13 @@ export async function createMenuItem(req: Request, res: Response) {
       createdBy: ownerId,
     });
 
-    // Seed branch-level copy for every branch under this restaurant
-    const branches = await Branch.find({ restaurantId }).select("_id").lean();
+    // Seed branch-level copy for selected branchIds or all branches under this restaurant
+    const branchQuery: Record<string, any> = { restaurantId };
+    if (Array.isArray(branchIds) && branchIds.length > 0) {
+      branchQuery._id = { $in: branchIds };
+    }
+    const branches = await Branch.find(branchQuery).select("_id").lean();
+
     if (branches.length > 0) {
       const ops = branches.map((b) => ({
         updateOne: {

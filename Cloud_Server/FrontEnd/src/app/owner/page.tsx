@@ -7,6 +7,65 @@ import PortalShell from "@/components/PortalShell";
 import StatCard from "@/components/StatCard";
 import { api } from "@/lib/api";
 
+function hasLocationCoords(doc: any): boolean {
+  const coords = doc?.location?.coordinates;
+  if (Array.isArray(coords) && coords.length === 2) {
+    return Number.isFinite(Number(coords[0])) && Number.isFinite(Number(coords[1]));
+  }
+  const lat = Number(doc?.lat ?? doc?.latitude);
+  const lng = Number(doc?.lng ?? doc?.longitude);
+  return Number.isFinite(lat) && Number.isFinite(lng);
+}
+
+function resolveQrBaseOrigin(): string {
+  if (typeof window === "undefined") return "";
+  const origin = window.location.origin;
+
+  // In production builds, always use the current site origin
+  if (process.env.NODE_ENV === "production") {
+    return origin;
+  }
+
+  // In development, swap localhost/127.0.0.1 for LAN IPv4 so phones on Wi-Fi can open the QR
+  const configuredHost = (
+    process.env.NEXT_PUBLIC_QR_DEV_HOST ||
+    process.env.NEXT_PUBLIC_LAN_IP ||
+    ""
+  ).trim();
+
+  try {
+    const parsed = new URL(origin);
+    if (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") {
+      if (configuredHost) {
+        if (/^https?:\/\//i.test(configuredHost)) {
+          return configuredHost.replace(/\/+$/, "");
+        }
+        const hostWithPort = configuredHost.includes(":")
+          ? configuredHost
+          : `${configuredHost}${parsed.port ? `:${parsed.port}` : ""}`;
+        return `${parsed.protocol}//${hostWithPort}`;
+      }
+    }
+  } catch {
+    // Fallback to window origin
+  }
+
+  return origin;
+}
+
+function getMenuQrUrl(restaurantId: string, branchId?: string): string {
+  const base = resolveQrBaseOrigin();
+  const params = new URLSearchParams({ restaurantId });
+  if (branchId) params.set("branchId", branchId);
+  return `${base}/menu?${params.toString()}`;
+}
+
+function getQrImageUrl(targetUrl: string, size = 240): string {
+  return `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&margin=12&data=${encodeURIComponent(
+    targetUrl
+  )}`;
+}
+
 export default function OwnerDashboard() {
   const router = useRouter();
   const { isLoaded, isSignedIn, getToken } = useAuth();
@@ -25,12 +84,14 @@ export default function OwnerDashboard() {
     isError?: boolean;
   } | null>(null);
 
+  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
+
   const loadOverview = useCallback(async (existingToken?: string) => {
     const token =
       existingToken || sessionStorage.getItem("sarva_owner_access") || "";
     if (!token) return;
     const overview = await api("/owner/overview", {}, token);
-    console.log(overview)
+    console.log(overview);
     setData(overview);
   }, []);
 
@@ -210,6 +271,95 @@ export default function OwnerDashboard() {
     }
   };
 
+  const handleDownloadQr = async (
+    dlKey: string,
+    fileBase: string,
+    qrUrl: string
+  ) => {
+    const imgUrl = getQrImageUrl(qrUrl, 512);
+    setDownloadingKey(dlKey);
+    try {
+      const res = await fetch(imgUrl);
+      if (!res.ok) throw new Error("Failed to download QR image.");
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      const safeSlug = String(fileBase || "menu")
+        .toLowerCase()
+        .replace(/[^a-z0-9-_]+/g, "-");
+      link.href = objectUrl;
+      link.download = `${safeSlug}-qr-menu.png`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(objectUrl);
+    } catch {
+      window.open(imgUrl, "_blank", "noopener,noreferrer");
+    } finally {
+      setDownloadingKey(null);
+    }
+  };
+
+  const handlePrintQr = (
+    displayTitle: string,
+    qrUrl: string,
+    radiusMeters: number
+  ) => {
+    const imgUrl = getQrImageUrl(qrUrl, 400);
+    const printWin = window.open("", "_blank", "width=480,height=640");
+    if (!printWin) return;
+
+    const title = String(displayTitle || "Restaurant Menu").replace(
+      /[<>&"]/g,
+      ""
+    );
+
+    printWin.document.write(`
+      <!doctype html>
+      <html>
+        <head>
+          <title>${title} - QR Menu</title>
+          <style>
+            body {
+              font-family: system-ui, -apple-system, sans-serif;
+              display: grid;
+              place-items: center;
+              min-height: 100vh;
+              margin: 0;
+              color: #111827;
+            }
+            .card {
+              text-align: center;
+              border: 1px solid #e5e7eb;
+              border-radius: 18px;
+              padding: 28px;
+              max-width: 340px;
+            }
+            .eyebrow {
+              font-size: 11px;
+              font-weight: 800;
+              letter-spacing: 0.08em;
+              color: #15803d;
+            }
+            h1 { margin: 8px 0 4px; font-size: 24px; }
+            p { margin: 6px 0 0; font-size: 12px; color: #64748b; word-break: break-all; }
+            img { width: 240px; height: 240px; margin-top: 16px; }
+          </style>
+        </head>
+        <body>
+          <div class="card">
+            <div class="eyebrow">SCAN TO VIEW MENU</div>
+            <h1>${title}</h1>
+            <img src="${imgUrl}" alt="QR Menu for ${title}" onload="window.print(); window.close();" />
+            <p>Geofence: ${radiusMeters}m radius</p>
+            <p>${qrUrl}</p>
+          </div>
+        </body>
+      </html>
+    `);
+    printWin.document.close();
+  };
+
   if (!isLoaded || !isSignedIn) {
     return <div style={{ padding: 40 }}>Loading...</div>;
   }
@@ -262,6 +412,9 @@ export default function OwnerDashboard() {
             data.restaurants.map((r: any) => {
               const isEditing = editingRestId === r._id;
               const hasUpi = Boolean(r.upiId);
+              const restaurantBranches = (data?.branches || []).filter(
+                (b: any) => String(b.restaurantId) === String(r._id)
+              );
 
               return (
                 <div
@@ -399,6 +552,209 @@ export default function OwnerDashboard() {
                       {upiFeedback.message}
                     </div>
                   )}
+
+                  {/* Per-Branch Menu QR Previews */}
+                  <div style={{ marginTop: 12, display: "grid", gap: 10 }}>
+                    {restaurantBranches.length > 0 ? (
+                      restaurantBranches.map((branch: any) => {
+                        const branchReady =
+                          hasLocationCoords(branch) || hasLocationCoords(r);
+                        const qrUrl = getMenuQrUrl(r._id, branch._id);
+                        const qrImgUrl = getQrImageUrl(qrUrl, 190);
+                        const radiusMeters = Number(
+                          branch.qrRadiusMeters ?? r.qrRadiusMeters ?? 500
+                        );
+                        const geofenceEnabled =
+                          branch.qrGeofenceEnabled ??
+                          r.qrGeofenceEnabled ??
+                          true;
+                        const dlKey = `${r._id}-${branch._id}`;
+
+                        return (
+                          <div
+                            key={branch._id}
+                            style={{
+                              padding: 12,
+                              borderRadius: 12,
+                              border: "1px solid #e5e7eb",
+                              background: "#fafaf9",
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                gap: 8,
+                                marginBottom: 10,
+                              }}
+                            >
+                              <span
+                                style={{
+                                  fontSize: 11,
+                                  fontWeight: 800,
+                                  letterSpacing: "0.06em",
+                                  color: "#0f3d2e",
+                                }}
+                              >
+                                MENU QR ·{" "}
+                                {String(branch.name || "BRANCH").toUpperCase()}
+                              </span>
+                              <span className="pill">
+                                {geofenceEnabled === false
+                                  ? "GEOFENCE OFF"
+                                  : `${radiusMeters}m RADIUS`}
+                              </span>
+                            </div>
+
+                            {branchReady ? (
+                              <div style={{ display: "grid", gap: 10 }}>
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 14,
+                                    flexWrap: "wrap",
+                                  }}
+                                >
+                                  <img
+                                    src={qrImgUrl}
+                                    alt={`QR Menu for ${r.name} - ${branch.name}`}
+                                    width={124}
+                                    height={124}
+                                    style={{
+                                      borderRadius: 10,
+                                      border: "1px solid #e5e7eb",
+                                      background: "#fff",
+                                      padding: 6,
+                                    }}
+                                  />
+                                  <div style={{ flex: "1 1 180px", minWidth: 0 }}>
+                                    <div
+                                      style={{
+                                        fontSize: 12,
+                                        fontWeight: 700,
+                                        color: "#111827",
+                                      }}
+                                    >
+                                      {branch.name}
+                                      {branch.code ? ` (${branch.code})` : ""}
+                                    </div>
+                                    <div
+                                      className="muted"
+                                      style={{
+                                        fontSize: 11,
+                                        marginTop: 4,
+                                        wordBreak: "break-all",
+                                      }}
+                                    >
+                                      {qrUrl}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="row" style={{ gap: 8 }}>
+                                  <button
+                                    type="button"
+                                    className="btn"
+                                    disabled={downloadingKey === dlKey}
+                                    onClick={() =>
+                                      void handleDownloadQr(
+                                        dlKey,
+                                        `${r.slug || r.name}-${branch.name}`,
+                                        qrUrl
+                                      )
+                                    }
+                                    style={{ fontSize: 12, padding: "7px 12px" }}
+                                  >
+                                    {downloadingKey === dlKey
+                                      ? "Downloading…"
+                                      : "Download QR"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn secondary"
+                                    onClick={() =>
+                                      handlePrintQr(
+                                        `${r.name} — ${branch.name}`,
+                                        qrUrl,
+                                        radiusMeters
+                                      )
+                                    }
+                                    style={{ fontSize: 12, padding: "7px 12px" }}
+                                  >
+                                    Print QR
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div
+                                role="alert"
+                                style={{
+                                  padding: 12,
+                                  borderRadius: 10,
+                                  background: "#fef2f2",
+                                  border: "1px solid #fecaca",
+                                  color: "#991b1b",
+                                  display: "grid",
+                                  gap: 8,
+                                }}
+                              >
+                                <div style={{ fontSize: 12.5, fontWeight: 700 }}>
+                                  Location setting is not configured for{" "}
+                                  {branch.name}.
+                                </div>
+                                <div style={{ fontSize: 12, lineHeight: 1.5 }}>
+                                  Set GPS coordinates and your 500m / 1km QR
+                                  geofence in Branches before printing or
+                                  sharing this branch&apos;s Menu QR.
+                                </div>
+                                <div>
+                                  <button
+                                    type="button"
+                                    className="btn"
+                                    onClick={() =>
+                                      router.push("/owner/branches")
+                                    }
+                                    style={{ fontSize: 12, padding: "7px 14px" }}
+                                  >
+                                    Set Location &amp; QR Geofence
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <div
+                        role="alert"
+                        style={{
+                          padding: 12,
+                          borderRadius: 10,
+                          background: "#fef2f2",
+                          border: "1px solid #fecaca",
+                          color: "#991b1b",
+                          display: "grid",
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ fontSize: 12.5, fontWeight: 700 }}>
+                          No branches configured for this restaurant yet.
+                        </div>
+                        <div>
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() => router.push("/owner/branches")}
+                            style={{ fontSize: 12, padding: "7px 14px" }}
+                          >
+                            Create Branch &amp; Set QR Geofence
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               );
             })

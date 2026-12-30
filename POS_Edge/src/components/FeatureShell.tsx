@@ -11,6 +11,7 @@ import {
   ReportsPage
 } from "./ModulePages";
 import { PosScreen } from "./PosScreen";
+import { MenuPage } from "./MenuPage";
 import {
   localDb,
   syncBranchMenuToLocal,
@@ -23,6 +24,7 @@ import { SyncAgent } from "./SyncAgent";
 type ModuleKey =
   | "dashboard"
   | "pos"
+  | "menu"
   | "inventory"
   | "recipe"
   | "audit"
@@ -41,6 +43,7 @@ type ModuleDef = {
 
 const modules: ModuleDef[] = [
   { key: "pos", label: "POS", mark: "01", featureKeys: ["pos"], description: "Take orders and manage local-first billing." },
+  { key: "menu", label: "Menu", mark: "10", featureKeys: ["pos", "menu"], description: "Toggle branch item availability for QR menus (requires online sync)." },
   { key: "inventory", label: "Inventory", mark: "02", featureKeys: ["inventory"], description: "Track branch stock and ingredients offline." },
   { key: "recipe", label: "Recipe", mark: "03", featureKeys: ["recipe"], description: "Manage dish recipes and ingredient consumption." },
   { key: "audit", label: "Audit", mark: "04", featureKeys: ["audit"], description: "Review operational logs and shift variance." },
@@ -413,6 +416,9 @@ export default function FeatureShell({
             editingOrder={editingOrder}
             onClearEditing={() => setEditingOrder(null)}
           />
+        )}
+        {activePage === "menu" && (
+          <MenuPage session={session} isOnline={isOnline} />
         )}
         {activePage === "orders" && (
           <OrdersPage

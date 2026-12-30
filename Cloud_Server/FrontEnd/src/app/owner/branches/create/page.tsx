@@ -15,6 +15,11 @@ export default function CreateBranchPage() {
   const [restaurantId, setRestaurantId] = useState("");
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
+  const [qrGeofenceEnabled, setQrGeofenceEnabled] = useState(true);
+  const [qrRadiusMeters, setQrRadiusMeters] = useState<500 | 1000>(500);
+  const [lat, setLat] = useState("");
+  const [lng, setLng] = useState("");
+  const [geoBusy, setGeoBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -60,6 +65,27 @@ export default function CreateBranchPage() {
     load();
   }, [isLoaded, isSignedIn, router]);
 
+  function captureCurrentGps() {
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      setError("Geolocation is not supported in this browser.");
+      return;
+    }
+    setGeoBusy(true);
+    setError("");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLat(pos.coords.latitude.toFixed(6));
+        setLng(pos.coords.longitude.toFixed(6));
+        setGeoBusy(false);
+      },
+      (err) => {
+        setError(err.message || "Unable to fetch GPS location.");
+        setGeoBusy(false);
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  }
+
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -67,7 +93,7 @@ export default function CreateBranchPage() {
     setMessage("");
     try {
       const token = sessionStorage.getItem("sarva_owner_access") || "";
-      await api(
+      const created: any = await api(
         "/owner/branches",
         {
           method: "POST",
@@ -79,9 +105,36 @@ export default function CreateBranchPage() {
         },
         token
       );
+
+      const branchId = created?._id || created?.id || created?.data?._id;
+      const latNum = Number(lat);
+      const lngNum = Number(lng);
+      if (branchId) {
+        const qrPayload: Record<string, any> = {
+          qrGeofenceEnabled,
+          qrRadiusMeters,
+        };
+        if (
+          lat.trim() !== "" &&
+          lng.trim() !== "" &&
+          Number.isFinite(latNum) &&
+          Number.isFinite(lngNum)
+        ) {
+          qrPayload.lat = latNum;
+          qrPayload.lng = lngNum;
+        }
+        await api(
+          `/owner/branches/${branchId}/qr-settings`,
+          { method: "PATCH", body: JSON.stringify(qrPayload) },
+          token
+        ).catch(() => {});
+      }
+
       setName("");
       setCode("");
-      setMessage("Branch created successfully.");
+      setLat("");
+      setLng("");
+      setMessage("Branch and QR geofence settings created successfully.");
     } catch (e) {
       const msg = (e as Error).message;
       if (/invalid or expired|unauthorized|jwt expired/i.test(msg)) {
@@ -161,6 +214,62 @@ export default function CreateBranchPage() {
                 maxLength={14}
                 placeholder="e.g. SAT01"
               />
+            </div>
+
+            <div className="field">
+              <label>QR Menu Geofence Radius</label>
+              <select
+                className="input"
+                value={qrRadiusMeters}
+                onChange={(e) =>
+                  setQrRadiusMeters(Number(e.target.value) === 1000 ? 1000 : 500)
+                }
+              >
+                <option value={500}>500 meters</option>
+                <option value={1000}>1 km (1000 meters)</option>
+              </select>
+            </div>
+
+            <div className="grid-2">
+              <div className="field">
+                <label>Latitude (optional)</label>
+                <input
+                  className="input"
+                  value={lat}
+                  onChange={(e) => setLat(e.target.value)}
+                  placeholder="23.022505"
+                />
+              </div>
+              <div className="field">
+                <label>Longitude (optional)</label>
+                <input
+                  className="input"
+                  value={lng}
+                  onChange={(e) => setLng(e.target.value)}
+                  placeholder="72.571362"
+                />
+              </div>
+            </div>
+
+            <div className="row" style={{ marginBottom: 12 }}>
+              <button
+                type="button"
+                className="btn secondary"
+                disabled={geoBusy || busy}
+                onClick={captureCurrentGps}
+              >
+                {geoBusy ? "Fetching GPS..." : "Use Current GPS"}
+              </button>
+              <label
+                style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}
+              >
+                <input
+                  type="checkbox"
+                  checked={qrGeofenceEnabled}
+                  onChange={(e) => setQrGeofenceEnabled(e.target.checked)}
+                />
+                Enforce QR boundary
+              </label>
             </div>
 
             <p className="muted" style={{ fontSize: 11 }}>

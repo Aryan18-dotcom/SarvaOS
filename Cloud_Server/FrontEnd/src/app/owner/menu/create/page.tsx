@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import PortalShell from "@/components/PortalShell";
 
 type Restaurant = { _id: string; name: string };
+type Branch = { _id: string; name: string; code?: string; restaurantId: string };
 type Category = {
   _id: string;
   name: string;
@@ -20,7 +21,7 @@ type ModifierGroupDraft = {
   options: { name: string; price: string }[];
 };
 type MenuItemResponse = { _id: string; name: string };
-type OverviewResponse = { restaurants: Restaurant[] };
+type OverviewResponse = { restaurants: Restaurant[]; branches?: Branch[] };
 
 function getToken(): string | undefined {
   if (typeof window === "undefined") return undefined;
@@ -56,6 +57,8 @@ const labelStyle: React.CSSProperties = {
 
 export default function CreateMenuPage() {
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [selectedBranchIds, setSelectedBranchIds] = useState<string[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
 
   const [restaurantId, setRestaurantId] = useState("");
@@ -89,9 +92,15 @@ export default function CreateMenuPage() {
       getToken()
     );
     const list = overview.restaurants || [];
+    const branchList = overview.branches || [];
     setRestaurants(list);
+    setBranches(branchList);
     if (!restaurantId && list.length > 0) {
-      setRestaurantId(list[0]._id);
+      const firstId = list[0]._id;
+      setRestaurantId(firstId);
+      setSelectedBranchIds(
+        branchList.filter((b) => b.restaurantId === firstId).map((b) => b._id)
+      );
     }
   }
 
@@ -116,8 +125,24 @@ export default function CreateMenuPage() {
       void loadCategories(restaurantId).catch((e) =>
         setMessage({ type: "err", text: e.message })
       );
+      const restroBranches = branches.filter(
+        (b) => b.restaurantId === restaurantId
+      );
+      setSelectedBranchIds(restroBranches.map((b) => b._id));
     }
-  }, [restaurantId]);
+  }, [restaurantId, branches]);
+
+  const restaurantBranches = branches.filter(
+    (b) => b.restaurantId === restaurantId
+  );
+
+  function toggleBranchSelection(branchId: string) {
+    setSelectedBranchIds((prev) =>
+      prev.includes(branchId)
+        ? prev.filter((id) => id !== branchId)
+        : [...prev, branchId]
+    );
+  }
 
   async function handleCreateCategory(e: React.FormEvent) {
     e.preventDefault();
@@ -165,6 +190,8 @@ export default function CreateMenuPage() {
           body: JSON.stringify({
             restaurantId,
             categoryId,
+            branchIds:
+              selectedBranchIds.length > 0 ? selectedBranchIds : undefined,
             name: itemName.trim(),
             price: Number(itemPrice),
             servingInfo: servingInfo.trim(),
@@ -208,7 +235,7 @@ export default function CreateMenuPage() {
 
       setMessage({
         type: "ok",
-        text: `Item "${created.name}" created and synced to all branches.`,
+        text: `Item "${created.name}" created and synced to selected branches.`,
       });
     } catch (err: any) {
       setMessage({ type: "err", text: err?.message || "Failed to create item." });
@@ -259,7 +286,7 @@ export default function CreateMenuPage() {
             </h1>
             <p style={{ color: "#475467", fontSize: 14, margin: 0 }}>
               Add categories and master items with sizes, add-ons, and dips.
-              Every branch receives a copy where managers can toggle availability.
+              Selected branches receive a copy where managers can toggle availability.
             </p>
           </div>
 
@@ -475,6 +502,45 @@ export default function CreateMenuPage() {
                 Add Menu Item
               </h2>
             </div>
+
+            {/* Target Branches */}
+            {restaurantBranches.length > 0 && (
+              <div>
+                <label style={labelStyle}>Publish to Branches</label>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  {restaurantBranches.map((b) => {
+                    const checked = selectedBranchIds.includes(b._id);
+                    return (
+                      <label
+                        key={b._id}
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 6,
+                          padding: "6px 12px",
+                          borderRadius: 999,
+                          fontSize: 12.5,
+                          fontWeight: 600,
+                          cursor: "pointer",
+                          border: checked
+                            ? "1px solid #027a48"
+                            : "1px solid #d0d5dd",
+                          background: checked ? "#ecfdf3" : "#f9fafb",
+                          color: checked ? "#027a48" : "#344054",
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleBranchSelection(b._id)}
+                        />
+                        {b.name}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Category + Name */}
             <div
@@ -738,7 +804,7 @@ export default function CreateMenuPage() {
               >
                 <div>
                   <strong style={{ fontSize: 13.5, color: "#101828" }}>
-                    Add-ons, Toppings & Dips
+                    Add-ons, Toppings &amp; Dips
                   </strong>
                   <div style={{ fontSize: 11.5, color: "#667085" }}>
                     Optional — e.g., Extra Cheese, Paprika, Liquid Cheese
@@ -948,7 +1014,7 @@ export default function CreateMenuPage() {
                   opacity: busyItem || !restaurantId || !categoryId ? 0.65 : 1,
                 }}
               >
-                {busyItem ? "Saving…" : "+ Add Item to All Branches"}
+                {busyItem ? "Saving…" : "+ Add Item to Selected Branches"}
               </button>
             </div>
           </form>

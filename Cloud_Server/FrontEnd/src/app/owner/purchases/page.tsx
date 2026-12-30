@@ -2,7 +2,7 @@ import FeatureGuard from '@/components/FeatureGuard'
 import PortalShell from '@/components/PortalShell'
 import React from 'react'
 
-export const OwnerPurcahsesPage = () => {
+export default function OwnerPurcahsesPage() {
     return (
         <PortalShell type="owner">
             <FeatureGuard featureKey="purchaseManagement" title="Purchase Management">

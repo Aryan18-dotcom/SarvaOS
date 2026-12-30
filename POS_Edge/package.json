@@ -8,8 +8,8 @@
     "build": "next build",
     "start": "next start -p 3001",
     "electron:dev": "wait-on http://localhost:3001 && electron .",
-    "electron:build": "npm run build && electron-builder",
-    "electron:build:win": "npm run build && electron-builder --win nsis",
+    "electron:build": "npm run build && electron-builder --config electron-builder.config.cjs",
+    "electron:build:win": "npm run build && electron-builder --win nsis --config electron-builder.config.cjs",
     "electron:build:linux": "npm run build && electron-builder --linux AppImage",
     "electron:build:mac": "npm run build && electron-builder --mac dmg zip",
     "typecheck": "tsc --noEmit"
@@ -36,8 +36,8 @@
     "wait-on": "^8.0.1"
   },
   "build": {
-    "appId": "com.sarvainfotech.sarvaos.pos",
-    "productName": "SarvaOS POS",
+    "appId": "com.sarvainfotech.sarvaos-restro.pos",
+    "productName": "SarvaOS-Restro",
     "directories": {
       "output": "release"
     },
@@ -50,6 +50,11 @@
       "target": [
         "nsis"
       ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "SarvaOS-Restro"
     },
     "mac": {
       "category": "public.app-category.business",

@@ -28,7 +28,6 @@ const adminLinks = [
   { href: "/admin/owners", label: "Owners", icon: ShieldCheck },
   { href: "/admin/branches", label: "Branches", icon: GitBranch },
   { href: "/admin/subscriptions", label: "Subscriptions", icon: CreditCard },
-  { href: "/admin/sync-app", label: "Sync Monitor", icon: RefreshCw },
 ];
 
 export default function PortalShell({

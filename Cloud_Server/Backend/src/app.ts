@@ -16,6 +16,7 @@ import adminRoutes from "./routes/admin.routes";
 import posAuthRoutes from "./routes/posAuth.routes";
 import posAppRouter, { updateAppVersion } from "./routes/posApp.routes";
 import { requireAdmin } from "./middleware/auth.middleware";
+import publicMenuRoutes from "./routes/publicMenu.routes"
 
 export const app = express();
 app.disable("x-powered-by");
@@ -40,5 +41,7 @@ app.use(`${env.API_PREFIX}/admin`, adminRoutes);
 app.use(`${env.API_PREFIX}/pos`, posAuthRoutes);
 app.use(`${env.API_PREFIX}/pos`, posAppRouter);
 app.patch(`${env.API_PREFIX}/admin/app-version`, requireAdmin, updateAppVersion);
+app.use(`${env.API_PREFIX}/public`, publicMenuRoutes);
+
 app.use(notFound);
 app.use(errorHandler);

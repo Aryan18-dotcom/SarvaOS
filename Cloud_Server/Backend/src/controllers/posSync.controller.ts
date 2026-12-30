@@ -9,6 +9,7 @@ import { Recipe } from "../models/Recipe.model";
 import { PrepItem } from "../models/PrepItmes.model";
 import { getUnitFamily } from "../utils/unitConversion";
 import { ProcessedSyncEvent } from "../models/ProcessedSyncEvent.model";
+import { broadcastMenuEvent } from "../utils/menuEvent";
 
 function parseTimeMs(value: unknown, fallbackMs = Date.now()): number {
   if (!value) return fallbackMs;
@@ -593,6 +594,59 @@ export async function getSyncAppFeed(req: Request, res: Response) {
     return res.status(500).json({
       success: false,
       message: err instanceof Error ? err.message : "Failed to load sync-app feed",
+    });
+  }
+}
+
+// PATCH /api/v1/pos/menu/:itemId/availability
+export async function setBranchMenuAvailability(req: Request, res: Response) {
+  try {
+    const posUser = (req as any).posUser;
+    const branchId = posUser?.branchId || req.body?.branchId;
+    const itemId = String(req.params.itemId || "").trim();
+    const isAvailable = Boolean(req.body?.isAvailable);
+
+    if (!branchId || !itemId) {
+      return res.status(400).json({
+        success: false,
+        message: "branchId and itemId are required",
+      });
+    }
+
+    const result = await Menu.findOneAndUpdate(
+      { branchId, itemId },
+      { $set: { isAvailable } },
+      { new: true }
+    ).lean();
+    const updated = Array.isArray(result) ? result[0] : result;
+
+    if (!updated) {
+      return res.status(404).json({
+        success: false,
+        message: "Menu item not found for this branch",
+      });
+    }
+
+    const eventPayload = {
+      menuId: String(updated._id),
+      restaurantId: String(updated.restaurantId ?? posUser?.restaurantId ?? ""),
+      branchId: String(updated.branchId),
+      itemId: String(updated.itemId),
+      isAvailable: Boolean(updated.isAvailable),
+      updatedAt: new Date().toISOString(),
+    };
+
+    broadcastMenuEvent("menu:availability", eventPayload);
+
+    return res.status(200).json({
+      success: true,
+      data: eventPayload,
+    });
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      message:
+        err instanceof Error ? err.message : "Failed to update menu availability",
     });
   }
 }

@@ -56,6 +56,7 @@ export default function MenuPage() {
   const [restaurantId, setRestaurantId] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [copiedNote, setCopiedNote] = useState<string | null>(null);
 
   async function loadRestaurants() {
     const overview = await api<OverviewResponse>(
@@ -100,6 +101,19 @@ export default function MenuPage() {
     }
   }, [restaurantId]);
 
+  async function copyQrLink() {
+    if (!restaurantId || typeof window === "undefined") return;
+    const url = `${window.location.origin}/menu?restaurantId=${encodeURIComponent(
+      restaurantId
+    )}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedNote(`Copied: ${url}`);
+    } catch {
+      setCopiedNote(url);
+    }
+  }
+
   return (
     <PortalShell type="owner">
       <main
@@ -142,25 +156,65 @@ export default function MenuPage() {
             </p>
           </div>
 
-          <Link
-            href="/owner/menu/create"
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            {restaurantId && (
+              <button
+                type="button"
+                onClick={copyQrLink}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  padding: "10px 14px",
+                  borderRadius: 8,
+                  border: "1px solid #d0d5dd",
+                  background: "#fff",
+                  color: "#344054",
+                  fontSize: 13.5,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                Copy QR Menu Link
+              </button>
+            )}
+            <Link
+              href="/owner/menu/create"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                padding: "10px 18px",
+                borderRadius: 8,
+                background: "#0f3d2e",
+                color: "#fff",
+                fontSize: 14,
+                fontWeight: 600,
+                textDecoration: "none",
+                whiteSpace: "nowrap",
+              }}
+            >
+              + Create Menu
+            </Link>
+          </div>
+        </header>
+
+        {copiedNote && (
+          <div
             style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 6,
-              padding: "10px 18px",
-              borderRadius: 8,
-              background: "#0f3d2e",
-              color: "#fff",
-              fontSize: 14,
-              fontWeight: 600,
-              textDecoration: "none",
-              whiteSpace: "nowrap",
+              marginBottom: 16,
+              padding: "10px 14px",
+              borderRadius: 10,
+              fontSize: 13,
+              backgroundColor: "#ecfdf3",
+              border: "1px solid #abefc6",
+              color: "#027a48",
             }}
           >
-            + Create Menu
-          </Link>
-        </header>
+            {copiedNote}
+          </div>
+        )}
 
         {error && (
           <div
@@ -248,7 +302,7 @@ export default function MenuPage() {
                   <th style={{ padding: "12px 16px" }}>Restaurant</th>
                   <th style={{ padding: "12px 16px" }}>Category</th>
                   <th style={{ padding: "12px 16px" }}>
-                    Item & Customizations
+                    Item &amp; Customizations
                   </th>
                   <th style={{ padding: "12px 16px" }}>Base Price</th>
                   <th style={{ padding: "12px 16px" }}>Branch Availability</th>

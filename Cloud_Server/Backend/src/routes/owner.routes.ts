@@ -25,6 +25,8 @@ import {
   createPrepItem,
   deletePrepItem,
   updatePrepItem,
+  updateRestaurantQrSettings,
+  updateBranchQrSettings,
 } from "../controllers/owner.controller";
 import { asyncHandler } from "../utils/asyncHandler";
 import { addOwnerEventClient } from "../utils/ownerEvents";
@@ -77,5 +79,8 @@ router.get("/prep-items", listPrepItems);
 router.post("/prep-items", createPrepItem);
 router.patch("/prep-items/:id", updatePrepItem);
 router.delete("/prep-items/:id", deletePrepItem);
+
+router.patch("/restaurants/:id/qr-settings", updateRestaurantQrSettings);
+router.patch("/branches/:id/qr-settings", updateBranchQrSettings);
 
 export default router;
