@@ -1,6 +1,16 @@
 # POS Edge integration notes
 
 - Login requires internet and calls the Cloud Server.
+- Set `NEXT_PUBLIC_CLOUD_API_URL` to the production HTTPS API base ending in `/api/v1/pos`.
+- Generate an Ed25519 key pair for offline leases. Store `OFFLINE_LEASE_PRIVATE_KEY` only in the Cloud Server's secret environment; set `NEXT_PUBLIC_OFFLINE_LEASE_PUBLIC_KEY` to the matching public key. Never put the private key or API secrets in the desktop build.
+- Generate the pair with `openssl genpkey -algorithm ED25519 -out offline-lease-private.pem` and `openssl pkey -in offline-lease-private.pem -pubout -out offline-lease-public.pem`. Keep the same key pair for existing installations; rotating it requires a coordinated desktop update.
+- The backend validates `OFFLINE_LEASE_PRIVATE_KEY` at startup, so it must be set before deploying or starting the Cloud API.
+- For GitHub Actions builds, add repository Actions variables named `POS_CLOUD_API_URL` and `POS_OFFLINE_LEASE_PUBLIC_KEY`. The workflow validates both values and fails rather than building an app pointed at localhost.
+- Add `sarvaos://app` to the backend's `FRONTEND_ORIGINS` alongside the production web origins. The packaged renderer uses this secure custom origin so static assets load correctly and API CORS can allow the desktop app explicitly.
+- Run `npm run validate:production-env` and `npm run electron:build:win`, `npm run electron:build:linux`, or `npm run electron:build:mac` from this directory to validate and build locally.
+- The root GitHub Actions workflow uploads only distributable installers: a Windows setup executable, Linux AppImage, and macOS DMG/ZIP. Downloading the Windows workflow artifact produces a ZIP containing only the setup executable, not the unpacked app or electron-builder debug files.
+- Pushing a `v*` tag builds all three platforms and publishes their installers plus updater metadata as a GitHub Release. Update `POS_Edge/package.json`'s version before tagging; local builds never publish.
+- Windows and macOS packages are unsigned unless signing/notarization credentials are configured; production distribution should add the platform certificates and notarization credentials before public release.
 - Refresh token is stored only through Electron `safeStorage` IPC. Browser-only mode does not persist it.
 - Access token is held in React memory and is not written to localStorage.
 - Offline lease is verified locally using the Cloud Server's Ed25519 public key.

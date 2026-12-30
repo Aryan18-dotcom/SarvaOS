@@ -5,6 +5,11 @@ module.exports = {
   directories: {
     output: "release",
   },
+  publish: {
+    provider: "github",
+    owner: "Aryan18-dotcom",
+    repo: "SarvaOS",
+  },
   files: [
     "out/**/*",
     "electron/**/*",

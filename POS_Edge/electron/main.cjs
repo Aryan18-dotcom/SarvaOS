@@ -1,19 +1,83 @@
-const { app, BrowserWindow, ipcMain, safeStorage, Notification } = require("electron");
+const {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  net: electronNet,
+  Notification,
+  protocol,
+  safeStorage,
+} = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const crypto = require("node:crypto");
 const { execFile } = require("node:child_process");
+const { pathToFileURL } = require("node:url");
 const { autoUpdater } = require("electron-updater");
 const net = require("node:net");
 
 const APP_ID = "com.sarvainfotech.sarvaos-restro.pos";
+const APP_SCHEME = "sarvaos";
+const APP_HOST = "app";
+const RENDERER_DIR = path.resolve(__dirname, "../out");
 const STORE_DIR = path.join(app.getPath("userData"), "secure");
 const REFRESH_FILE = path.join(STORE_DIR, "refresh.enc");
 const ICON_ICO = path.join(__dirname, "../assets/logo.ico");
 const ICON_PNG = path.join(__dirname, "../assets/logo.png");
 
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: APP_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+    },
+  },
+]);
+
 let mainWindow = null;
+
+function registerAppProtocol() {
+  if (!fs.existsSync(path.join(RENDERER_DIR, "index.html"))) {
+    throw new Error("The packaged POS UI is missing its exported index.html.");
+  }
+
+  return protocol.handle(APP_SCHEME, (request) => {
+    const requestUrl = new URL(request.url);
+    if (requestUrl.hostname !== APP_HOST) {
+      return new Response("Not found", { status: 404 });
+    }
+
+    let pathname;
+    try {
+      pathname = decodeURIComponent(requestUrl.pathname);
+    } catch {
+      return new Response("Not found", { status: 404 });
+    }
+    if (pathname.includes("\0")) {
+      return new Response("Not found", { status: 404 });
+    }
+
+    const filePath = path.resolve(
+      RENDERER_DIR,
+      `.${pathname === "/" ? "/index.html" : pathname}`
+    );
+    const relativePath = path.relative(RENDERER_DIR, filePath);
+    if (
+      relativePath === ".." ||
+      relativePath.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relativePath) ||
+      !fs.existsSync(filePath)
+    ) {
+      return new Response("Not found", { status: 404 });
+    }
+
+    return electronNet.fetch(pathToFileURL(filePath).toString());
+  });
+}
 
 function getAppIcon() {
   if (process.platform === "win32" && fs.existsSync(ICON_ICO)) {
@@ -116,7 +180,7 @@ function createWindow() {
       }
     });
   } else {
-    mainWindow.loadFile(path.join(__dirname, "../out/index.html"));
+    mainWindow.loadURL(`${APP_SCHEME}://${APP_HOST}/`);
   }
 }
 
@@ -224,10 +288,20 @@ if (process.platform === "win32") {
   app.setAppUserModelId(APP_ID);
 }
 
-app.whenReady().then(() => {
-  createWindow();
-  setupAutoUpdater();
-});
+app.whenReady()
+  .then(async () => {
+    if (app.isPackaged) await registerAppProtocol();
+    createWindow();
+    setupAutoUpdater();
+  })
+  .catch((error) => {
+    console.error("Application startup failed:", error);
+    dialog.showErrorBox(
+      "SarvaOS POS could not start",
+      error instanceof Error ? error.message : String(error)
+    );
+    app.quit();
+  });
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();

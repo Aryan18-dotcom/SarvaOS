@@ -1,4 +1,5 @@
 import dotenv from "dotenv";
+import crypto from "node:crypto";
 import { z } from "zod";
 dotenv.config();
 
@@ -7,7 +8,14 @@ const schema = z.object({
   PORT: z.coerce.number().int().positive().default(4300),
   API_PREFIX: z.string().default("/api/v1"),
   MONGODB_URI: z.string().min(1),
-  FRONTEND_ORIGINS: z.string().default("http://localhost:3000"),
+  FRONTEND_ORIGINS: z.string().default("http://localhost:3000,http://localhost:3001,sarvaos://app"),
+  OFFLINE_LEASE_PRIVATE_KEY: z.string().min(1).refine((value) => {
+    try {
+      return crypto.createPrivateKey(value.replace(/\\n/g, "\n")).asymmetricKeyType === "ed25519";
+    } catch {
+      return false;
+    }
+  }, "Must be a valid Ed25519 private key"),
   CLERK_SECRET_KEY: z.string().min(1),
   JWT_ACCESS_SECRET: z.string().min(32),
   JWT_REFRESH_SECRET: z.string().min(32),

@@ -19,7 +19,7 @@ Phase 1 cloud foundation for SarvaOS-Restro.
 - `Cloud_Server/FrontEnd`: Admin and Owner portal UI
 - `Cloud_Server/Backend`: API, models, services, middleware and migrations
 - `Shared`: shared contracts, constants, permissions and utilities
-- `POS_Edge`: intentionally reserved and empty for this phase
+- `POS_Edge`: Electron desktop POS client with local-first storage and Cloud Server integration
 - `Admins`, `Owners`: domain ownership notes for future extraction
 - `Cloud_Main_Backend`: backend boundary note; implementation lives in `Cloud_Server/Backend`
 
@@ -29,7 +29,7 @@ Node.js 20 LTS or newer and MongoDB 7+.
 ## Setup
 1. Copy `Cloud_Server/Backend/.env.example` to `Cloud_Server/Backend/.env`.
 2. Copy `Cloud_Server/FrontEnd/.env.example` to `Cloud_Server/FrontEnd/.env.local`.
-3. Set MongoDB, Clerk and token secrets.
+3. Set MongoDB, Clerk and token secrets. Generate an Ed25519 lease key pair; put the private key in the backend environment and its public key in `POS_Edge/.env.local`.
 4. Install from the repository root: `npm install` (the root postinstall installs all three cloud packages).
 5. Start both cloud applications: `npm run dev:cloud`.
 
@@ -49,7 +49,7 @@ Create a Clerk application and enable Google, Facebook, email and phone sign-in 
 ## Phase 1 scope
 Implemented foundation: Clerk owner identity, internal admin bootstrap/login/password change, owner profile sync, restaurant application submission, admin review/approval/rejection, restaurant + initial branch creation, plans/entitlements, owner branch creation within plan limits, account/restaurant suspension, audit events and dashboard summaries.
 
-POS billing, KOT/KDS, Edge server and offline sync are intentionally not implemented in this cloud onboarding milestone. `POS_Edge` remains reserved.
+This phase covers the cloud onboarding foundation. The separate `POS_Edge` desktop client is an in-progress POS workspace; see [its integration and production-build notes](./POS_Edge/INTEGRATION_NOTES.md) for required production API configuration and desktop build artifacts.
 
 ## Important production checklist
 - Configure Clerk providers, allowed origins and production domains.

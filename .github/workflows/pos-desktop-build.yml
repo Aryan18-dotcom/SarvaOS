@@ -4,9 +4,8 @@ on:
   push:
     branches:
       - main
-    paths:
-      - "POS_Edge/**"
-      - ".github/workflows/pos-desktop-build.yml"
+    tags:
+      - "v*"
   pull_request:
     paths:
       - "POS_Edge/**"
@@ -26,14 +25,35 @@ jobs:
           - platform: windows
             runner: windows-latest
             script: electron:build:win
+            artifacts: POS_Edge/release/SarvaOS-Restro-Setup-*.exe
+            release-artifacts: |
+              POS_Edge/release/SarvaOS-Restro-Setup-*.exe
+              POS_Edge/release/latest.yml
+              POS_Edge/release/*.blockmap
           - platform: linux
             runner: ubuntu-latest
             script: electron:build:linux
+            artifacts: POS_Edge/release/*.AppImage
+            release-artifacts: |
+              POS_Edge/release/*.AppImage
+              POS_Edge/release/latest-linux*.yml
+              POS_Edge/release/*.blockmap
           - platform: macos
             runner: macos-latest
             script: electron:build:mac
+            artifacts: |
+              POS_Edge/release/*.dmg
+              POS_Edge/release/*.zip
+            release-artifacts: |
+              POS_Edge/release/*.dmg
+              POS_Edge/release/*.zip
+              POS_Edge/release/latest-mac*.yml
+              POS_Edge/release/*.blockmap
 
     runs-on: ${{ matrix.runner }}
+    env:
+      NEXT_PUBLIC_CLOUD_API_URL: ${{ vars.POS_CLOUD_API_URL }}
+      NEXT_PUBLIC_OFFLINE_LEASE_PUBLIC_KEY: ${{ vars.POS_OFFLINE_LEASE_PUBLIC_KEY }}
 
     steps:
       - name: Check out repository
@@ -50,6 +70,10 @@ jobs:
         working-directory: POS_Edge
         run: npm ci
 
+      - name: Validate production configuration
+        working-directory: POS_Edge
+        run: npm run validate:production-env
+
       - name: Build installer
         working-directory: POS_Edge
         run: npm run ${{ matrix.script }}
@@ -58,6 +82,38 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: sarvaos-pos-${{ matrix.platform }}
-          path: POS_Edge/release/*
+          path: ${{ matrix.artifacts }}
           if-no-files-found: error
           retention-days: 14
+
+      - name: Upload ${{ matrix.platform }} release files
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: sarvaos-release-${{ matrix.platform }}
+          path: ${{ matrix.release-artifacts }}
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download platform release files
+        uses: actions/download-artifact@v4
+        with:
+          pattern: sarvaos-release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "SarvaOS POS $GITHUB_REF_NAME" --generate-notes
+          fi
+          gh release upload "$GITHUB_REF_NAME" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber

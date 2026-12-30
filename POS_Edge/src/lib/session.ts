@@ -47,7 +47,11 @@ async function makeSession(
   accessToken: string,
   offlineMode: boolean
 ): Promise<AppSession> {
-  if (!PUBLIC_KEY) throw new Error("OFFLINE_LEASE_PUBLIC_KEY is not configured in .env.local");
+  if (!PUBLIC_KEY) {
+    throw new Error(
+      "NEXT_PUBLIC_OFFLINE_LEASE_PUBLIC_KEY is not configured for this build."
+    );
+  }
   const claims = await verifyOfflineLease(cached.offlineLease, deviceId, PUBLIC_KEY);
   const leaseState = getLeaseState(claims);
   if (Date.now() > new Date(claims.sessionExpiresAt).getTime()) {
